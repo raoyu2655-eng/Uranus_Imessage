@@ -1391,7 +1391,11 @@ async function chatRaw(endpoint, messages, opts = {}) {
     usage ? `token 用量：${JSON.stringify(usage)}` : undefined
   );
 
-  return { content, toolCalls, toolsDropped };
+  // DeepSeek thinking + native function calling: preserve the actual reasoning
+  // for the assistant tool-call turn. It must be passed back on the next request.
+  const reasoningContent =
+    typeof message?.reasoning_content === "string" ? message.reasoning_content : undefined;
+  return { content, toolCalls, toolsDropped, reasoningContent };
 }
 
 /** 解析出来的 endpoint 够不够打一次请求。 */
