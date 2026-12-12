@@ -3133,13 +3133,14 @@ async function menuRound(reply, { runner, role, config, peer, eps, params, messa
  * @param {object} ctx 同 searchRound，另外要 `kit`（mcp.js:roleToolkit 的结果，没有就是 null）
  * @returns {Promise<string|null>} 最后那条回复原文；这轮没调工具时返回 null
  */
-async function mcpRound(reply, toolCalls, { kit, eps, params, messages, scope, llmScope, onPrompt }) {
+async function mcpRound(reply, toolCalls, { kit, eps, params, messages, scope, llmScope, onPrompt, reasoningContent }) {
   if (!kit) return null;
   const native = kit.mode === "native";
   const tools = native ? openAiTools(kit) : null;
   const { maxRounds, maxCalls } = kit.limits;
   let calls = native ? toolCalls ?? [] : parseToolMarkers(reply, kit);
   if (!calls.length) return null;
+  let priorReasoningContent = reasoningContent;
 
   // 副本 —— 原数组是 notePrompt 记下的那一份，不能动
   const convo = [...messages];
@@ -3165,7 +3166,11 @@ async function mcpRound(reply, toolCalls, { kit, eps, params, messages, scope, l
 
     if (native) {
       // 每个 tool_call 都得有一条回应，没调的也要说一声，不然上游直接 400
-      convo.push({ role: "assistant", content: reply, tool_calls: calls });
+      const assistantTurn = { role: "assistant", content: reply, tool_calls: calls };
+      if (typeof priorReasoningContent === "string") {
+        assistantTurn.reasoning_content = priorReasoningContent;
+      }
+      convo.push(assistantTurn);
       for (const r of results) convo.push({ role: "tool", tool_call_id: r.id, content: r.text });
       for (const c of skipped) {
         convo.push({ role: "tool", tool_call_id: c.id, content: "这次没调用：这一轮的工具次数用完了。" });
@@ -3189,6 +3194,7 @@ async function mcpRound(reply, toolCalls, { kit, eps, params, messages, scope, l
       native ? { tools, toolChoice: final ? "none" : "auto" } : {}
     );
     reply = out.content;
+    priorReasoningContent = out.reasoningContent;
     logInfo(llmScope, `工具结果之后的回复 ${reply.length} 字`, reply);
     if (final) break;
     calls = native ? out.toolCalls : parseToolMarkers(reply, kit);
@@ -3733,6 +3739,7 @@ async function handleTurn(
 
   let reply;
   let toolCalls = [];
+  let reasoningContent;
   const askedAt = Date.now();
   try {
     // 主模型失败自动退到这个角色自己的副 API。生成参数来自预设，主副共用。
@@ -3746,6 +3753,7 @@ async function handleTurn(
     );
     reply = out.content;
     toolCalls = out.toolCalls ?? [];
+    reasoningContent = out.reasoningContent;
   } catch (e) {
     // 主副都挂了：历史里那条 user 消息留着（下轮还能带上），但要说清楚。
     // 带上等了多久 —— 「等 3 秒就报错」和「等满 300 秒超时」是两种毛病
@@ -3812,6 +3820,7 @@ async function handleTurn(
    */
   try {
     const tooled = await mcpRound(reply, toolCalls, {
+      reasoningContent,
       kit: mcpKit,
       eps,
       params,
