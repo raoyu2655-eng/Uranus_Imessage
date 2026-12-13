@@ -44,3 +44,13 @@ bash trial.sh --pair 是隔离的双轮实验，不接收 U 实际聊天。使�
 在 773139f 的诊断版上运行 `bash deploy.sh --refresh`，撤销本次更新用 `bash deploy.sh --undo-refresh`。两者均重启 U。保留工具限制、完整重建和原来的回滚入口。
 同一账号、角色、聊天和设置下，旧线程成功退订后允许复用进程开新临时线程。退订失败先换进程，不重试已发送的生成请求。reused 表示进程复用，continued 表示沿用上下文，cached 取模型上报值。setupMs 包含退订及启动，elapsedMs 包含生成。
 history.shift 是两边历史条数之差，aligned 表示按末尾对齐后完全相同的条数，overlap 为比较条数。不能据此判定删改原因。parts 最多展示 8 处差异，不输出正文。
+
+### U 在线文字聊天的可选窗口更新
+
+适用于安装过 --refresh 的实例。原版和其他服务不变。运行 bash deploy.sh --window-check 可只检查本机源码。bash deploy.sh --window 会先做同样检查，输入 yes 后替换 U 的 prompt.js、imessage.js 和会话模块并重启。撤销用 bash deploy.sh --undo-window。已有 V2 全量回滚仍可用。
+
+只处理已开启 V2 的普通在线对话。核对上次落盘、当前存档、裁剪前历史、预设、深度条目、记忆源、固定前缀和非动态尾部的摘要。旧线程最多续用两轮。正常自动裁剪最多两条，允许同一记忆数据源重新选择非空召回结果。发生滚动时重新发送当前历史窗口和尾部，超过 64 KiB 或无节省就开新线程。只在当前进程中保留校验摘要，诊断不打印原文和摘要。
+
+注意：模型依靠指令忽略已滚出窗口的历史和旧召回，它们在旧线程中仍可见，不能保证完全遗忘。需要严格隔离时不要启用。检测到手动删改、来源改变、无法验证落盘、重生成或超限时重建。仅在临时线程内有效，默认空闲 120 秒会释放。此功能不能保证缓存命中或节约订阅额度。
+
+查看 [U session] 的 continued、reason、window 和 sentBytes。window-update 表示发送最新窗口，window-reset 后的 window 显示重建原因。实际命中请看 [U V2] 的 cached 和 hit。reused 只说明复用进程。

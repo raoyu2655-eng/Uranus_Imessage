@@ -168,6 +168,59 @@ def refresh(root,backup,stage,undo):
         raise
     print('PASS U session modules',flush=True)
 
+def window_update(root,backup,stage,mode):
+    check((backup/'active').is_file(),'No active V2 backup')
+    path=backup/'manifest'
+    manifest=json.loads(path.read_text())
+    before=snapshot(root)
+    check(before==manifest['new'],'Installed U differs from manifest')
+    folder=FILES[0]
+    names=[folder,'server/src/prompt.js','server/src/imessage.js']
+    previous=backup/'before-window'
+    candidate=stage/'window'
+    undo=mode=='--undo-window'
+    if undo:
+        check('window' in manifest,'No window patch')
+        for n in names:
+            check(digest(previous/n)==manifest['window'][n],'Window backup mismatch')
+            copy(previous/n,candidate/n)
+        manifest.pop('window')
+    else:
+        check('window' not in manifest and 'rotation' in manifest,'Expected installed --refresh version')
+        check(digest(root/folder/'sessions.mjs')=='4a8fd84bae982e8293d44a0ea6ad5e70c94e0841a24e84fd431b9eaf7122a8b6','Unknown session adapter')
+        for n in names:copy(root/n,candidate/n)
+        copy(stage/'window.mjs',candidate/folder/'window.mjs')
+        subprocess.run(['node',str(stage.resolve()/'window-stage.mjs'),'--stage'],cwd=candidate/'server/src',check=True)
+    for n in names[1:]:
+        with (candidate/n).open('rb') as f:subprocess.run(['node','--input-type=module','--check'],stdin=f,check=True)
+    subprocess.run(['node','--input-type=module','-e',"import './sessions.mjs'"],cwd=candidate/folder,check=True)
+    check(snapshot(root)==before,'Concurrent U update')
+    if mode=='--window-check':
+        print('PASS window staging only, no live changes',flush=True)
+        return
+    if not undo:
+        for n in names:
+            if not (previous/n).exists():copy(root/n,previous/n)
+            check(digest(previous/n)==before[n],'Window backup mismatch')
+        manifest['window']={n:before[n] for n in names}
+    for n in names:
+        copy(root/n,stage/'prior'/n)
+        manifest['new'][n]=digest(candidate/n)
+    tmp=backup/'manifest.tmp'
+    tmp.write_text(json.dumps(manifest))
+    check(snapshot(root)==before,'Concurrent change')
+    done=[]
+    try:
+        for n in names:
+            swap(root,n,candidate/n)
+            done.append(n)
+        check(snapshot(root)==manifest['new'],'Window verification failed')
+        tmp.replace(path)
+    except BaseException:
+        for n in reversed(done):swap(root,n,stage/'prior'/n)
+        raise
+    print('PASS window modules',flush=True)
+
 def main():
     import pwd
     check(os.getuid()==pwd.getpwnam('uranus-ai').pw_uid,'Run with deploy.sh')
@@ -177,6 +230,10 @@ def main():
     mode=sys.argv[1]
     with (base/'.u-codex-v2.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if mode in ('--window','--window-check','--undo-window'):
+            return window_update(root,backup,Path.cwd(),mode)
+        if mode in ('--refresh','--undo-refresh','--diagnose','--undo-diagnose'):
+            check('window' not in json.loads((backup/'manifest').read_text()),'Use --undo-window first')
         if mode in ('--refresh','--undo-refresh'):
             return refresh(root,backup,Path.cwd(),mode=='--undo-refresh')
         if mode in ('--diagnose','--undo-diagnose'):
