@@ -37,3 +37,27 @@ for(const mode of ['changed','same','absent','missingUsage']){
   assert.doesNotMatch(JSON.stringify(reports),new RegExp('private|Shelf|'+code))
  })
 }
+
+import {mkdtempSync,copyFileSync,writeFileSync,mkdirSync,rmSync,readFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {spawnSync} from 'node:child_process'
+test('installed auth dependency and offline check before live confirmation',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'u-affinity-test-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ const shell=readFileSync(new URL('./affinity.sh',import.meta.url),'utf8')
+ assert.match(shell,/cp .*codex-session\/lifecycle\.mjs codex-session\//)
+ assert.ok(shell.includes('node affinity.mjs --check')&&shell.indexOf('node affinity.mjs --check')<shell.indexOf('read -rp'))
+ for(const f of ['affinity.mjs','codex-v2.mjs'])copyFileSync(new URL(f,import.meta.url),join(dir,f))
+ writeFileSync(join(dir,'codex-auth.mjs'),"import {resetSessions} from './codex-session/lifecycle.mjs'; export class CodexRPC{constructor(){throw Error('secret')}}")
+ writeFileSync(join(dir,'prompt.mjs'),'export const makePrompt=JSON.stringify')
+ const run=mode=>spawnSync(process.execPath,['affinity.mjs',mode],{cwd:dir,encoding:'utf8'})
+ const missing=run('--check')
+ assert.equal(missing.status,1);assert.match(missing.stderr,/ERR_MODULE_NOT_FOUND/);assert.match(missing.stderr,/"turnAttempts":0/)
+ mkdirSync(join(dir,'codex-session'))
+ copyFileSync(new URL('./lifecycle.mjs',import.meta.url),join(dir,'codex-session/lifecycle.mjs'))
+ const ready=run('--check')
+ assert.equal(ready.status,0);assert.match(ready.stdout,/0 model calls/)
+ const failed=run('--live')
+ assert.equal(failed.status,1);assert.match(failed.stderr,/"stage":"connect"/);assert.doesNotMatch(failed.stderr,/secret/)
+})
