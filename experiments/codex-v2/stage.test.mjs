@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url'
 test('U preview retains its original runCodexChat binding and standalone trial loads',async t=>{
   const cwd=mkdtempSync(join(tmpdir(),'u-stage-'))
   t.after(()=>rmSync(cwd,{recursive:true,force:true}))
-  for(const f of ['stage.mjs','hook.txt','codex-v2.mjs','sessions.mjs','history.mjs'])copyFileSync(new URL(f,import.meta.url),join(cwd,f))
+  for(const f of ['stage.mjs','hook.txt','codex-v2.mjs','sessions.mjs','history.mjs','dynamic.mjs'])copyFileSync(new URL(f,import.meta.url),join(cwd,f))
   const write=(f,s)=>writeFileSync(join(cwd,f),s)
   write('codex-auth.mjs','export class CodexRPC {}')
   write('codex-chat.mjs','function makePrompt(messages){return messages};export function runCodexChat(){return "original"}')

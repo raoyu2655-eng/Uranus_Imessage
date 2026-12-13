@@ -1,3 +1,4 @@
+import {capture,register} from './dynamic.mjs'
 import {chatRaw,close} from './trial.mjs'
 import {readFileSync,writeFileSync} from 'node:fs'
 import {scopeFromMeta} from './history.mjs'
@@ -31,4 +32,18 @@ try{
  await step('C',build([ask(1),reply(1),ask(2)]),2)
  await step('C',build([ask(1),reply(1),ask(2),reply(2),ask(1)],'Fixed format 12:01'),1)
  console.log('PASS U history: merged tags, suffix preserved, time update rebuilt')
+ const dynamic=(history,time,body)=>{
+   const c=capture()
+   const messages=mergeAdjacent([
+     sys('Fixed book 12:00'),sys(c.memory('<记忆库>\n'+body+'\n</记忆库>')),
+     sys('<Chat_History>'),...history,sys('</Chat_History>'),
+     sys('<消息格式与功能>提醒 '+c.clock(time)+'</消息格式与功能>')
+   ])
+   register(messages,{scope:scopeFromMeta({userId:'test',roleId:'D',sessionId:'same'}),data:c.data})
+   return messages
+ }
+ await step('D',dynamic([ask(1)],'12:00','first'),1)
+ await step('D',dynamic([ask(1),reply(1),ask(2)],'12:01','first\nsecond'),2)
+ await step('D',dynamic([ask(1),reply(1),ask(2),reply(2),ask(1)],'12:02','second'),1)
+ console.log('PASS U dynamic: clock and appended memory, memory deletion rebuilt')
 }finally{close()}

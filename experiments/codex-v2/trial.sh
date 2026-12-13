@@ -2,8 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mode=${1:---mock}
-[[ "$mode" == --mock || "$mode" == --live || "$mode" == --compare || "$mode" == --matrix || "$mode" == --pair ]] || exit 2
-if [[ "$mode" == --pair ]];then
+[[ "$mode" == --mock || "$mode" == --live || "$mode" == --compare || "$mode" == --matrix || "$mode" == --pair || "$mode" == --dynamic ]] || exit 2
+if [[ "$mode" == --dynamic ]];then
+  read -rp '使用默认工具配置，2 次合成时间和记忆更新测试，会消耗 Codex 额度。输入 yes 继续 ' answer
+  [[ "$answer" == yes ]] || exit 0
+elif [[ "$mode" == --pair ]];then
   read -rp '同一临时线程 2 次真实请求，含合成资料，使用默认工具配置，消耗 Codex 额度。输入 yes 继续 ' answer
   [[ "$answer" == yes ]] || exit 0
 elif [[ "$mode" == --matrix ]];then
@@ -19,7 +22,7 @@ fi
 asU=(sudo -H -u uranus-ai --)
 dir=$("${asU[@]}" mktemp -d /tmp/u-codex-v2.XXXXXXXX)
 trap '"${asU[@]}" rm -rf -- "$dir"' EXIT
-for file in history.mjs sessions.mjs session-check.mjs codex-v2.mjs stage.mjs hook.txt trial-run.mjs pair.mjs matrix.mjs compare.mjs fake-cli.mjs;do
+for file in dynamic-live.mjs render-stage.mjs dynamic.mjs history.mjs sessions.mjs session-check.mjs codex-v2.mjs stage.mjs hook.txt trial-run.mjs pair.mjs matrix.mjs compare.mjs fake-cli.mjs;do
   "${asU[@]}" tee "$dir/$file" < "$file" >/dev/null
 done
 "${asU[@]}" bash -s -- "$dir" "$mode" <<'SCRIPT'
@@ -31,7 +34,10 @@ node stage.mjs
 node --check llm.preview.mjs
 node --check trial.mjs
 if [[ "$2" == --mock ]];then
-  cp /opt/uranus-ai/app/server/src/prompt.js .
+  cp /opt/uranus-ai/app/server/src/{prompt.js,imessage.js} .
+  node render-stage.mjs
+  node --check prompt.preview.mjs
+  node --check imessage.preview.mjs
   chmod 700 fake-cli.mjs
   export URANUS_CODEX_BIN="$PWD/fake-cli.mjs"
   grep -q 'process.env.URANUS_CODEX_BIN' codex-auth.mjs
@@ -44,6 +50,7 @@ export URANUS_CODEX_CWD="$PWD/session"
 mkdir session
 echo "U isolated trial $2"
 case "$2" in
+  --dynamic) node dynamic-live.mjs ;;
   --pair) node pair.mjs ;;
   --matrix) node matrix.mjs ;;
   --compare) node compare.mjs ;;
