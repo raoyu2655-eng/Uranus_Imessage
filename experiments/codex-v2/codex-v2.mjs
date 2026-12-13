@@ -1,5 +1,5 @@
 // U-only experimental adapter. A busy worker is never shared.
-export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info,trialDefaults=false,trialPair=false}={}){
+export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info,trialDefaults=false,trialPair=false,trialSession=false}={}){
   let warm,timer,pairId,pairModel,pairEffort
   const close=()=>{clearTimeout(timer);warm?.close();warm=null}
   async function run(messages,{model='',reasoningEffort='',signal,timeoutMs=300000,onDelta,continuePair=false}={}){
@@ -74,7 +74,7 @@ export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info
         hit:input&&cached!=null?+(100*cached/input).toFixed(2):null}
       log('[U V2]',JSON.stringify(metrics))
       if(trialPair){
-        if(!continuePair&&!rpc.closed){
+        if((trialSession||!continuePair)&&!rpc.closed){
           pairId=threadId;pairModel=model;pairEffort=effort
           rpc.off('notification',event);rpc.off('closed',lost)
           warm=rpc;rpc=null;timer=setTimeout(close,idleMs);timer.unref()
@@ -94,5 +94,5 @@ export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info
       rpc?.off('notification',event);rpc?.off('closed',lost);rpc?.close()
     }
   }
-  return {run,close}
+  return {run,close,ready:()=>!!warm&&!warm.closed}
 }

@@ -19,7 +19,7 @@ fi
 asU=(sudo -H -u uranus-ai --)
 dir=$("${asU[@]}" mktemp -d /tmp/u-codex-v2.XXXXXXXX)
 trap '"${asU[@]}" rm -rf -- "$dir"' EXIT
-for file in codex-v2.mjs stage.mjs hook.txt trial-run.mjs pair.mjs matrix.mjs compare.mjs fake-cli.mjs;do
+for file in sessions.mjs session-check.mjs codex-v2.mjs stage.mjs hook.txt trial-run.mjs pair.mjs matrix.mjs compare.mjs fake-cli.mjs;do
   "${asU[@]}" tee "$dir/$file" < "$file" >/dev/null
 done
 "${asU[@]}" bash -s -- "$dir" "$mode" <<'SCRIPT'
@@ -46,6 +46,7 @@ case "$2" in
   --pair) node pair.mjs ;;
   --matrix) node matrix.mjs ;;
   --compare) node compare.mjs ;;
+  --mock) node trial-run.mjs "$2"; node session-check.mjs ;;
   *) node trial-run.mjs "$2" ;;
 esac
 SCRIPT

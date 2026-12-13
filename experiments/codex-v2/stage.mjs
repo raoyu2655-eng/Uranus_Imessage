@@ -10,13 +10,15 @@ const block=llm.slice(start,end)
 if(start<0||end<0||!block.includes('await runCodexChat(messages,')||!block.includes('codex://local')||block.length>2500)throw Error('Unknown U chatRaw')
 const hook=read('hook.txt')
 const patched=block.replace('opts = {}) {','opts = {}) {\n'+hook)
-const imports=`import {createAdapter} from './codex-v2.mjs'
+const imports=`import {sessions} from './sessions.mjs'
+import {createAdapter} from './codex-v2.mjs'
 import {CodexRPC} from './codex-auth.mjs'
 import {makePrompt} from './prompt.mjs'
+const sessionV2=sessions(()=>new CodexRPC().connect(),makePrompt)
 const v2=createAdapter(()=>new CodexRPC().connect(),makePrompt)
 `
 // Only the standalone harness lacks U's existing codex-chat import.
 write('trial.mjs',imports+`import {runCodexChat} from './codex-chat.mjs'
-export const close=()=>v2.close()
+export const close=()=>{v2.close();sessionV2.close()}
 export `+patched+'  throw Error("Trial accepts local Codex only")\n}\n')
 write('llm.preview.mjs',imports+llm.slice(0,start)+patched+llm.slice(end))
