@@ -61,3 +61,43 @@ test('installed auth dependency and offline check before live confirmation',t=>{
  const failed=run('--live')
  assert.equal(failed.status,1);assert.match(failed.stderr,/"stage":"connect"/);assert.doesNotMatch(failed.stderr,/secret/)
 })
+
+import {probe,safeFailure} from './affinity.mjs'
+test('probe only reads account and limits, no account data logged',async()=>{
+ for(const pct of [20,100,null]){
+  const calls=[],reports=[]
+  const ok=await probe(async()=>({call:async method=>{
+   calls.push(method)
+   return method==='account/read'?{account:{email:'private'}}:{rateLimits:{primary:{usedPercent:pct}}}
+  },close(){calls.push('closed')}}),x=>reports.push(x))
+  assert.equal(ok,pct===20)
+  assert.deepEqual(calls,['account/read','account/rateLimits/read','closed'])
+  assert.doesNotMatch(reports.join(''),/private/)
+ }
+})
+for(const mode of ['failed','interrupted','completed','tool']){
+ test('A response '+mode+' preserves safe error category without resubmission',async()=>{
+  const status={}
+  class Fake extends EventEmitter{
+   close(){}
+   async call(method){
+    if(method==='thread/start')return {thread:{id:'private',ephemeral:true}}
+    const send=(method,data)=>this.emit('notification',{method,params:{threadId:'private',turnId:'secret',...data}})
+    setImmediate(()=>{
+     if(mode==='tool')return send('item/started',{item:{type:'commandExecution'}})
+     if(mode==='failed')send('error',{error:{message:'secret',codexErrorInfo:'usageLimitExceeded'},willRetry:false})
+     send('turn/completed',{turn:{id:'secret',status:mode,error:mode==='failed'?{message:'secret',codexErrorInfo:{httpConnectionFailed:{httpStatusCode:429}}}:null}})
+    })
+    return {turn:{id:'secret'}}
+   }
+  }
+  await assert.rejects(affinity(async()=>new Fake(),JSON.stringify,()=>assert.fail(),status),e=>{
+   const d=safeFailure(e,status)
+   assert.equal(d.stage,'response');assert.equal(d.phase,'A');assert.equal(d.turnAttempts,1)
+   assert.equal(d.code,mode==='tool'?'TOOL_BLOCKED':'NO_ANSWER')
+   if(mode==='failed'){assert.equal(d.failure.http,429);assert.equal(d.lastError.kind,'usageLimitExceeded')}
+   assert.doesNotMatch(JSON.stringify(d),/secret|private/)
+   return true
+  })
+ })
+}
