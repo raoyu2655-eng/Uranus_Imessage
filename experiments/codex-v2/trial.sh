@@ -2,15 +2,18 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mode=${1:---mock}
-[[ "$mode" == --mock || "$mode" == --live ]] || exit 2
-if [[ "$mode" == --live ]];then
+[[ "$mode" == --mock || "$mode" == --live || "$mode" == --compare ]] || exit 2
+if [[ "$mode" == --compare ]];then
+  read -rp '原版和 V2 各两次相同合成请求，共 4 次，会消耗 Codex 额度。输入 yes 继续 ' answer
+  [[ "$answer" == yes ]] || exit 0
+elif [[ "$mode" == --live ]];then
   read -rp '两次合成短请求会消耗 Codex 账号额度。输入 yes 继续 ' answer
   [[ "$answer" == yes ]] || exit 0
 fi
 asU=(sudo -H -u uranus-ai --)
 dir=$("${asU[@]}" mktemp -d /tmp/u-codex-v2.XXXXXXXX)
 trap '"${asU[@]}" rm -rf -- "$dir"' EXIT
-for file in codex-v2.mjs stage.mjs hook.txt trial-run.mjs fake-cli.mjs;do
+for file in codex-v2.mjs stage.mjs hook.txt trial-run.mjs compare.mjs fake-cli.mjs;do
   "${asU[@]}" tee "$dir/$file" < "$file" >/dev/null
 done
 "${asU[@]}" bash -s -- "$dir" "$mode" <<'SCRIPT'
@@ -33,5 +36,5 @@ fi
 export URANUS_CODEX_CWD="$PWD/session"
 mkdir session
 echo "U isolated trial $2"
-node trial-run.mjs "$2"
+if [[ "$2" == --compare ]]; then node compare.mjs; else node trial-run.mjs "$2"; fi
 SCRIPT
