@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mode=${1:---mock}
+[[ "$mode" == --mock || "$mode" == --live ]] || exit 2
+if [[ "$mode" == --live ]];then
+  read -rp '两次合成短请求会消耗 Codex 账号额度。输入 yes 继续 ' answer
+  [[ "$answer" == yes ]] || exit 0
+fi
+asU=(sudo -H -u uranus-ai --)
+dir=$("${asU[@]}" mktemp -d /tmp/u-codex-v2.XXXXXXXX)
+trap '"${asU[@]}" rm -rf -- "$dir"' EXIT
+for file in codex-v2.mjs stage.mjs hook.txt trial-run.mjs fake-cli.mjs;do
+  "${asU[@]}" tee "$dir/$file" < "$file" >/dev/null
+done
+"${asU[@]}" bash -s -- "$dir" "$mode" <<'SCRIPT'
+set -euo pipefail
+cd "$1"
+umask 077
+cp /opt/uranus-ai/app/server/src/{codex-chat.mjs,codex-auth.mjs,llm.js} .
+node stage.mjs
+node --check llm.preview.mjs
+node --check trial.mjs
+if [[ "$2" == --mock ]];then
+  chmod 700 fake-cli.mjs
+  export URANUS_CODEX_BIN="$PWD/fake-cli.mjs"
+  grep -q 'process.env.URANUS_CODEX_BIN' codex-auth.mjs
+  export HOME="$PWD" CODEX_HOME="$PWD/mock-home"
+else
+  command -v codex >/dev/null
+  export URANUS_CODEX_BIN="$(command -v codex)"
+fi
+export URANUS_CODEX_CWD="$PWD/session"
+mkdir session
+echo "U isolated trial $2"
+node trial-run.mjs "$2"
+SCRIPT

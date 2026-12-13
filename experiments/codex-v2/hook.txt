@@ -1,0 +1,10 @@
+  if (String(endpoint?.url ?? '').trim()==='codex://v2'){
+    let sent=''
+    const content=await v2.run(messages,{
+      model:String(endpoint?.model??''),timeoutMs:opts.timeout,signal:opts.signal,
+      reasoningEffort:opts.params?.codexReasoningEffort||endpoint?.codexReasoningEffort||'',
+      onDelta:piece=>{sent+=piece;opts.onDelta?.(piece)}
+    })
+    if(!sent)opts.onDelta?.(content)
+    return {content,toolCalls:[],toolsDropped:Boolean(opts.tools?.length)}
+  }
