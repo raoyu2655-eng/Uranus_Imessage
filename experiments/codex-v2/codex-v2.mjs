@@ -1,5 +1,5 @@
 // U-only experimental adapter. A busy worker is never shared.
-export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info}={}){
+export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info,trialDefaults=false}={}){
   let warm,timer
   const close=()=>{clearTimeout(timer);warm?.close();warm=null}
   async function run(messages,{model='',reasoningEffort='',signal,timeoutMs=300000,onDelta}={}){
@@ -51,7 +51,7 @@ export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info
       rpc.on('closed',lost);rpc.on('notification',event)
       const started=await race(rpc.call('thread/start',{
         ...(model&&model!=='codex-default'?{model}:{}),ephemeral:true,sandbox:'read-only',
-        approvalPolicy:'never',config:{'features.shell_tool':false,'features.multi_agent':false,web_search:'disabled'}
+        approvalPolicy:'never',...(trialDefaults?{}:{config:{'features.shell_tool':false,'features.multi_agent':false,web_search:'disabled'}})
       }))
       threadId=started?.thread?.id
       if(!threadId||started.thread.ephemeral!==true)throw Error('Expected fresh ephemeral thread')
