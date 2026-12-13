@@ -12,9 +12,11 @@ const hook=read('hook.txt')
 const patched=block.replace('opts = {}) {','opts = {}) {\n'+hook)
 const imports=`import {createAdapter} from './codex-v2.mjs'
 import {CodexRPC} from './codex-auth.mjs'
-import {makePrompt,runCodexChat} from './prompt.mjs'
+import {makePrompt} from './prompt.mjs'
 const v2=createAdapter(()=>new CodexRPC().connect(),makePrompt)
-export const close=()=>v2.close()
 `
-write('trial.mjs',imports+'export '+patched+'  throw Error("Trial accepts local Codex only")\n}\n')
-write('llm.preview.mjs',imports.replace('export const close=()=>v2.close()','')+llm.slice(0,start)+patched+llm.slice(end))
+// Only the standalone harness lacks U's existing codex-chat import.
+write('trial.mjs',imports+`import {runCodexChat} from './codex-chat.mjs'
+export const close=()=>v2.close()
+export `+patched+'  throw Error("Trial accepts local Codex only")\n}\n')
+write('llm.preview.mjs',imports+llm.slice(0,start)+patched+llm.slice(end))
