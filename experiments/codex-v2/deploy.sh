@@ -14,13 +14,19 @@ if [[ $mode != --check ]]; then
   elif [[ $mode != --rollback ]];then
     echo 'U service not active; no changes'; exit 1
   fi
-  port=${U_HEALTH_PORT:-8787}
-  [[ $port =~ ^[0-9]{1,5}$ ]] || exit 2
   health(){
-    curl --noproxy '*' -fsS --max-time 3 "http://127.0.0.1:$port/api/health" 2>/dev/null |
-      python3 -c 'import sys,json;r=json.load(sys.stdin);sys.exit(0 if r.get("ok") and r.get("service")=="uranus-imessage" else 1)' 2>/dev/null
+    local current invocation startup=""
+    current=$(sudo systemctl show "$unit" -p MainPID --value) || return 1
+    [[ $current =~ ^[1-9][0-9]*$ ]] || return 1
+    invocation=$(sudo systemctl show "$unit" -p InvocationID --value) || invocation=""
+    if [[ -z ${U_HEALTH_PORT:-} && $invocation =~ ^[a-fA-F0-9]{32}$ ]];then
+      startup=$(sudo journalctl -u "$unit" "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat -q \
+        -g '^[[:space:]]*→ http://localhost:[0-9]{1,5}[[:space:]]*$' -n 1 2>/dev/null |
+        sed -nE 's|^[[:space:]]*→ http://localhost:([0-9]{1,5})[[:space:]]*$|\1|p') || startup=""
+    fi
+    "${asU[@]}" python3 -I - "$current" "${U_HEALTH_PORT:-}" "$startup" <health.py
   }
-  if [[ $mode == --apply ]];then health || { echo 'U health check failed before install';exit 1; };fi
+  if [[ $mode == --apply ]];then health || { echo 'STOP: no files replaced, U not restarted';exit 1; };fi
 
 fi
 dir=$("${asU[@]}" mktemp -d /tmp/u-v2-install.XXXXXXXX)
@@ -44,9 +50,10 @@ if [[ "$mode" == --check ]];then echo 'CHECK ONLY: U unchanged'; exit 0;fi
 restart(){
   sudo systemctl restart "$unit" || return 1
   for i in {1..30};do
-    if health;then sleep 2; health && sudo systemctl is-active --quiet "$unit" && return 0;fi
+    if health >/dev/null 2>&1;then sleep 2; health && sudo systemctl is-active --quiet "$unit" && return 0;fi
     sleep 1
   done
+  health || true
   return 1
 }
 if restart;then echo "PASS $mode U healthy";exit 0;fi
