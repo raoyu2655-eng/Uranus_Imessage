@@ -1,0 +1,118 @@
+"""Runs as the U service user. Build from local sources before touching installed files."""
+import os,sys,shutil,subprocess,json,hashlib,tempfile,fcntl
+from pathlib import Path
+from contextlib import contextmanager
+
+def check(ok,msg):
+    if not ok: raise RuntimeError(msg)
+
+def digest(p):
+    if not p.exists():return None
+    if p.is_file():return hashlib.sha256(p.read_bytes()).hexdigest()
+    h=hashlib.sha256()
+    for f in sorted(p.rglob('*')):
+        check(not f.is_symlink(),'Unexpected symlink '+str(f))
+        if f.is_file():h.update(str(f.relative_to(p)).encode()+digest(f).encode())
+    return h.hexdigest()
+
+def copy(src,dst):
+    dst.parent.mkdir(parents=True,exist_ok=True)
+    if src.is_dir():shutil.copytree(src,dst)
+    else:shutil.copy2(src,dst)
+
+FILES=['server/src/'+n for n in ['codex-session','codex-auth.mjs','codex-chat.mjs','config.js','prompt.js','llm.js','imessage.js']]+['client/src/panels/api.jsx','client/dist']
+
+def snapshot(root):
+    for name in FILES:
+        p=root/name
+        check(not p.is_symlink() and p.resolve()==p,'Unsafe path '+name)
+    return {n:digest(root/n) for n in FILES}
+
+def build(root,stage):
+    def run(*cmd,cwd=stage):
+        subprocess.run(cmd,cwd=cwd,check=True)
+    for name in FILES[1:-1]:copy(root/name,stage/Path(name).name)
+    for name in ['stage.mjs','render-stage.mjs','web-stage.mjs','release.mjs']:run('node',name)
+    overlay=stage/'overlay'
+    for f in (overlay/'server/src').rglob('*'):
+        if f.is_file():
+            with f.open('rb') as src:subprocess.run(['node','--input-type=module','--check'],stdin=src,check=True)
+    # Use installed, local Vite only. No package downloads or lifecycle hooks.
+    client=stage/'client'
+    shutil.copytree(root/'client',client,ignore=shutil.ignore_patterns('node_modules','dist','.git'))
+    shutil.copy2(overlay/'client/src/panels/api.jsx',client/'src/panels/api.jsx')
+    for path in ['node_modules','client/node_modules','shared','package.json']:
+        if (root/path).exists() and not (stage/path).exists():(stage/path).symlink_to(root/path)
+    vite=next((root/p/'vite/bin/vite.js' for p in ['client/node_modules','node_modules'] if (root/p/'vite/bin/vite.js').is_file()),None)
+    check(vite,'No installed Vite. Nothing installed.')
+    run('node',str(vite),'build','--logLevel','error',cwd=client)
+    check((client/'dist/index.html').is_file(),'No client build')
+    check(any(b'codexSessionV2' in f.read_bytes() for f in (client/'dist').rglob('*.js')),'Missing switch in bundle')
+    shutil.move(client/'dist',overlay/'client/dist')
+    print('PASS U V2 backend syntax and frontend build',flush=True)
+    return overlay
+
+def swap(root,name,source):
+    target=root/name
+    with tempfile.TemporaryDirectory(dir=target.parent,prefix='.v2-') as d:
+        new=Path(d)/'new'
+        previous=Path(d)/'previous'
+        if source.exists():copy(source,new)
+        if target.is_dir():target.rename(previous)
+        try:
+            if new.exists():new.replace(target)
+            elif target.is_file():target.unlink()
+        except BaseException:
+            if previous.exists():previous.rename(target)
+            raise
+
+def restore(root,backup):
+    manifest=json.loads((backup/'manifest').read_text())
+    current=snapshot(root)
+    for n in FILES:
+        check(current[n] in [manifest['old'][n],manifest['new'][n]],'Files changed since install; preserved '+n)
+        check(digest(backup/'original'/n)==manifest['old'][n],'Backup mismatch '+n)
+    for n in reversed(FILES):
+        if current[n]!=manifest['old'][n]:swap(root,n,backup/'original'/n)
+    check(snapshot(root)==manifest['old'],'Restore verification failed')
+    (backup/'active').unlink(missing_ok=True)
+    print('RESTORED original U files',flush=True)
+
+def apply(root,overlay,backup,old):
+    check(snapshot(root)==old,'U changed during build')
+    new=snapshot(overlay)
+    check(all(new.values()),'Incomplete overlay')
+    backup.mkdir(mode=0o700)
+    for n in FILES[1:]:copy(root/n,backup/'original'/n)
+    (backup/'manifest').write_text(json.dumps(dict(old=old,new=new)))
+    (backup/'active').touch()
+    try:
+        for n in FILES:swap(root,n,overlay/n)
+        check(snapshot(root)==new,'Installation mismatch')
+    except BaseException:
+        restore(root,backup)
+        raise
+    print('Installed. Backup:',backup,flush=True)
+
+def main():
+    import pwd
+    check(os.getuid()==pwd.getpwnam('uranus-ai').pw_uid,'Run with deploy.sh')
+    root=Path('/opt/uranus-ai/app')
+    base=root.parent if os.access(root.parent,os.W_OK) else root
+    backup=base/'.u-codex-v2-backup'
+    mode=sys.argv[1]
+    with (base/'.u-codex-v2.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if mode=='--rollback':
+            check((backup/'active').is_file(),'No active V2 backup')
+            return restore(root,backup)
+        check(mode in ('--check','--apply'),'Unknown mode')
+        old=snapshot(root)
+        check(old[FILES[0]] is None and all(old[n] for n in FILES[1:]),'V2 present or required U files unavailable')
+        overlay=build(root,Path.cwd())
+        if mode=='--check':return
+        if backup.exists():
+            check(not (backup/'active').exists(),'Active V2 backup already present')
+            backup.rename(backup.with_name(backup.name+'-'+os.urandom(6).hex()))
+        apply(root,overlay,backup,old)
+if __name__=='__main__':main()
