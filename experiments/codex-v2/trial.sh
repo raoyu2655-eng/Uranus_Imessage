@@ -19,7 +19,7 @@ fi
 asU=(sudo -H -u uranus-ai --)
 dir=$("${asU[@]}" mktemp -d /tmp/u-codex-v2.XXXXXXXX)
 trap '"${asU[@]}" rm -rf -- "$dir"' EXIT
-for file in sessions.mjs session-check.mjs codex-v2.mjs stage.mjs hook.txt trial-run.mjs pair.mjs matrix.mjs compare.mjs fake-cli.mjs;do
+for file in history.mjs sessions.mjs session-check.mjs codex-v2.mjs stage.mjs hook.txt trial-run.mjs pair.mjs matrix.mjs compare.mjs fake-cli.mjs;do
   "${asU[@]}" tee "$dir/$file" < "$file" >/dev/null
 done
 "${asU[@]}" bash -s -- "$dir" "$mode" <<'SCRIPT'
@@ -31,6 +31,7 @@ node stage.mjs
 node --check llm.preview.mjs
 node --check trial.mjs
 if [[ "$2" == --mock ]];then
+  cp /opt/uranus-ai/app/server/src/prompt.js .
   chmod 700 fake-cli.mjs
   export URANUS_CODEX_BIN="$PWD/fake-cli.mjs"
   grep -q 'process.env.URANUS_CODEX_BIN' codex-auth.mjs

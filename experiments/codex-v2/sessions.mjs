@@ -1,3 +1,4 @@
+import {layout,signatureOf,reasonFor} from './history.mjs'
 import {createHash} from 'node:crypto'
 import {createAdapter} from './codex-v2.mjs'
 const hash=x=>createHash('sha256').update(x).digest('hex')
@@ -13,11 +14,12 @@ export function sessions(connect,makePrompt,{limit=3,log=console.info}={}){
     const full=makePrompt(messages)
     const effort=reasoningEffort||process.env.URANUS_CODEX_REASONING_EFFORT||'medium'
     const signature=hash(JSON.stringify([model,effort,scope.revision]))
-    const last=messages.at(-1)
+    const span=layout(messages)
+    const last=span?.last
     const old=pool.get(key)
-    const reuse=!!old&&old.worker.ready()&&old.signature===signature&&
-      messages.length===old.count+1&&last.role==='user'&&typeof last.content==='string'&&
-      !last.tool_calls&&!last.tool_call_id&&old.digest===hash(makePrompt(messages.slice(0,-1)))
+    const reason=!old?'new-scope':!old.worker.ready()?'expired':old.signature!==signature?'settings-changed':
+      reasonFor(old.expected,signatureOf(messages,span))
+    const reuse=reason==='append'
     if(!reuse){
       old?.worker.close();pool.delete(key)
       if(pool.size>=limit){
@@ -32,9 +34,8 @@ export function sessions(connect,makePrompt,{limit=3,log=console.info}={}){
     try{
       const prompt=reuse?'Continue the same U conversation under its existing instructions. New message: '+JSON.stringify({role:'user',content:last.content,name:last.name}):full
       const result=await worker.run(prompt,{...opts,continuePair:reuse})
-      entry.count=messages.length+1
-      entry.digest=hash(makePrompt([...messages,{role:'assistant',content:result}]))
-      log('[U session]',JSON.stringify({continued:reuse,sentBytes:Buffer.byteLength(prompt)}))
+      entry.expected=signatureOf(messages,span,result)
+      log('[U session]',JSON.stringify({continued:reuse,reason,sentBytes:Buffer.byteLength(prompt)}))
       return result
     }catch(e){worker.close();pool.delete(key);throw e}
     finally{busy.delete(key)}
