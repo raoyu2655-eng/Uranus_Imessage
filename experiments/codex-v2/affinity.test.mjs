@@ -101,3 +101,26 @@ for(const mode of ['failed','interrupted','completed','tool']){
   })
  })
 }
+
+test('CLI --probe reaches account RPC after prompt validation and never starts a turn',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'u-probe-cli-'))
+ t.after(()=>rmSync(dir,{recursive:true,force:true}))
+ for(const f of ['affinity.mjs','codex-v2.mjs'])copyFileSync(new URL(f,import.meta.url),join(dir,f))
+ writeFileSync(join(dir,'prompt.mjs'),'export const makePrompt=JSON.stringify')
+ writeFileSync(join(dir,'codex-auth.mjs'),`
+ export class CodexRPC {
+   async connect(){return this}
+   async call(method){
+     if(method==='account/read')return {account:process.argv[3]==='out'?null:{email:'private'}}
+     if(method==='account/rateLimits/read')return {rateLimits:{primary:{usedPercent:5},secondary:{usedPercent:30}}}
+     throw Error('unexpected call')
+   }
+   close(){}
+ }`)
+ const run=mode=>spawnSync(process.execPath,['affinity.mjs','--probe',mode],{cwd:dir,encoding:'utf8'})
+ const ready=run('in')
+ assert.equal(ready.status,0,ready.stderr)
+ assert.deepEqual(JSON.parse(ready.stdout),{accountPresent:true,primary:5,secondary:30,modelCalls:0,gate:'OK'})
+ const out=run('out')
+ assert.equal(out.status,2);assert.match(out.stdout,/NO_ACCOUNT/)
+})

@@ -125,8 +125,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     status.stage='exports'
     if(typeof CodexRPC!=='function'||typeof makePrompt!=='function')throw Error()
     status.stage='preflight'
-    const probe=makePrompt([{role:'user',content:'offline probe'}])
-    if(typeof probe!=='string'||!probe.includes('offline probe'))throw Error()
+    const probeText=makePrompt([{role:'user',content:'offline probe'}])
+    if(typeof probeText!=='string'||!probeText.includes('offline probe'))throw Error()
     if(process.argv[2]==='--check')console.log('PASS offline imports and prompt, 0 model calls')
     else if(process.argv[2]==='--probe'){if(!await probe(()=>new CodexRPC().connect(),console.log,status))process.exitCode=2}
     else if(process.argv[2]==='--live')await affinity(()=>new CodexRPC().connect(),makePrompt,console.log,status)
