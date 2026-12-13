@@ -25,3 +25,9 @@ test('different memory and suffix are both detected',()=>{
  assert.deepEqual(d.prefix.groups,['记忆库']);assert.deepEqual(d.suffix.groups,['World_Info'])
  assert.equal(d.history,undefined)
 })
+test('head shift with normalized assistant and separate numeric tail',()=>{
+ const h=sys('<Chat_History>'),t=n=>sys('</Chat_History><记忆库>'+n+'</记忆库>clock '+n.length)
+ const d=compare([h,user('old'),sys('old2'),user('stay'),t('a')],[h,user('stay'),{role:'assistant',content:'edited'},user('new'),t('bb')])
+ assert.equal(d.history.shift,2);assert.equal(d.history.aligned,1);assert.equal(d.history.firstMismatch,2)
+ assert.deepEqual(d.suffix.parts.map(p=>p.digitsOnly),[false,true])
+})

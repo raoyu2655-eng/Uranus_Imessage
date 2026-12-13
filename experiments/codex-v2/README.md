@@ -39,3 +39,8 @@ bash trial.sh --pair 是隔离的双轮实验，不接收 U 实际聊天。使�
 ## 已安装 V2 的变化诊断
 
 对已安装原始 V2 会话模块的服务器，用 bash deploy.sh --diagnose 单独更新 sessions.mjs 并重启。bash deploy.sh --undo-diagnose 仅撤销诊断。已有完整备份及 --rollback 保留。不会变更续聊条件。仅在相同作用域的有效线程因内容变化需要重建时，输出 [U diff]。prefix/suffix 的 first 表示首个变化的分块序号，history 的 first 是历史消息序号，不是 Token 位置。groups 是预定义的标签分类，other 为未分类，结构不一致时可能覆盖变化区间内的其他块。digitsOnly 仅表示统一数字后文本匹配，不能判定时间戳。clock 与 memory 表示渲染来源是否存在及是否被识别。日志不含正文、角色 ID、自定义标签名或指纹。上游真实缓存由 [U V2] 单独报告。
+
+### 更新已安装诊断版的 U
+在 773139f 的诊断版上运行 `bash deploy.sh --refresh`，撤销本次更新用 `bash deploy.sh --undo-refresh`。两者均重启 U。保留工具限制、完整重建和原来的回滚入口。
+同一账号、角色、聊天和设置下，旧线程成功退订后允许复用进程开新临时线程。退订失败先换进程，不重试已发送的生成请求。reused 表示进程复用，continued 表示沿用上下文，cached 取模型上报值。setupMs 包含退订及启动，elapsedMs 包含生成。
+history.shift 是两边历史条数之差，aligned 表示按末尾对齐后完全相同的条数，overlap 为比较条数。不能据此判定删改原因。parts 最多展示 8 处差异，不输出正文。

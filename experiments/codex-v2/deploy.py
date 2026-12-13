@@ -131,6 +131,43 @@ def diagnostic(root,backup,stage,undo):
         raise
     print('PASS diagnostic module update',flush=True)
 
+def refresh(root,backup,stage,undo):
+    check((backup/'active').is_file(),'No active V2 backup')
+    folder=FILES[0]
+    path=backup/'manifest'
+    manifest=json.loads(path.read_text())
+    before=snapshot(root)
+    check(before==manifest['new'],'Installed U differs from manifest')
+    previous=backup/'before-rotation'
+    candidate=stage/'check'
+    if undo:
+        check(previous.is_dir() and digest(previous)==manifest.get('rotation'),'Missing matching rotation backup')
+        copy(previous,candidate)
+        manifest.pop('rotation')
+    else:
+        check('rotation' not in manifest,'Rotation already installed')
+        check(manifest.get('diagnostic')==digest(root/folder/'sessions.mjs')=='789e0df1e61995d6667fd1c93a43b02979ddacf856c9d496277b8ded8be0b057','Expected previous diagnostic version')
+        check(digest(root/folder/'codex-v2.mjs')=='8ce2fda0499a352180c961a3b1718ac520c765397f2287075dba34b130e0ff62','Unknown adapter')
+        copy(root/folder,candidate)
+        for name in ['sessions.mjs','codex-v2.mjs']:copy(stage/name,candidate/name)
+        if not previous.exists():copy(root/folder,previous)
+        check(digest(previous)==before[folder],'Rotation backup mismatch')
+        manifest['rotation']=before[folder]
+    subprocess.run(['node','--input-type=module','-e',"import './sessions.mjs'"],cwd=candidate,check=True)
+    manifest['new'][folder]=digest(candidate)
+    tmp=backup/'manifest.tmp'
+    tmp.write_text(json.dumps(manifest))
+    copy(root/folder,stage/'prior')
+    check(snapshot(root)==before and digest(stage/'prior')==before[folder],'Concurrent change')
+    try:
+        swap(root,folder,candidate)
+        check(snapshot(root)==manifest['new'],'Rotation verification failed')
+        tmp.replace(path)
+    except BaseException:
+        swap(root,folder,stage/'prior')
+        raise
+    print('PASS U session modules',flush=True)
+
 def main():
     import pwd
     check(os.getuid()==pwd.getpwnam('uranus-ai').pw_uid,'Run with deploy.sh')
@@ -140,6 +177,8 @@ def main():
     mode=sys.argv[1]
     with (base/'.u-codex-v2.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if mode in ('--refresh','--undo-refresh'):
+            return refresh(root,backup,Path.cwd(),mode=='--undo-refresh')
         if mode in ('--diagnose','--undo-diagnose'):
             return diagnostic(root,backup,Path.cwd(),mode=='--undo-diagnose')
         if mode=='--rollback':

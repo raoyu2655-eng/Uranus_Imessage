@@ -30,12 +30,13 @@ export function sessions(connect,makePrompt,{limit=3,log=console.info,trialDefau
       reasonFor(old.expected,current)
     if(reason==='append'&&!patch)reason='dynamic-replaced'
     const reuse=reason==='append'
-    if(!reuse&&old&&['prefix-changed','suffix-changed','history-changed','dynamic-replaced'].includes(reason)){
+    const rotate=!!old&&['prefix-changed','suffix-changed','history-changed','dynamic-replaced'].includes(reason)
+    if(rotate){
       const diff=explain(old.profile,profile(view.messages,span),old.expected,current)
       log('[U diff]',JSON.stringify({diff,clock:!source?.data?.clock?'absent':view.state?.clock?'masked':'unmasked',
         memory:!source?.data?.memory?'absent':view.state?.memory?'masked':'unmasked',dynamicReset:patch===null}))
     }
-    if(!reuse){
+    if(!reuse&&!rotate){
       old?.worker.close();pool.delete(key)
       if(pool.size>=limit){
         const free=[...pool.keys()].find(k=>!busy.has(k))
@@ -43,14 +44,14 @@ export function sessions(connect,makePrompt,{limit=3,log=console.info,trialDefau
         pool.get(free).worker.close();pool.delete(free)
       }
     }
-    const worker=reuse?old.worker:createAdapter(connect,x=>x,{trialDefaults,trialPair:true,trialSession:true,log})
+    const worker=reuse||rotate?old.worker:createAdapter(connect,x=>x,{trialDefaults,trialPair:true,trialSession:true,log})
     const controller=new AbortController()
     const entry={worker,signature,controller}
     pool.delete(key);pool.set(key,entry);busy.add(key)
     try{
       const update=reuse&&Object.keys(patch).length?'Apply the following U updates at their original system slots. Replace the reminder clock and append only the provided memory data. Preserve all other instructions. '+JSON.stringify(patch)+'\n':''
       const prompt=reuse?update+'Continue the same U conversation under its existing instructions. New message: '+JSON.stringify({role:'user',content:last.content,name:last.name}):full
-      const result=await worker.run(prompt,{...opts,signal:opts.signal?AbortSignal.any([controller.signal,opts.signal]):controller.signal,continuePair:reuse})
+      const result=await worker.run(prompt,{...opts,signal:opts.signal?AbortSignal.any([controller.signal,opts.signal]):controller.signal,continuePair:reuse,rotateThread:rotate})
       if(controller.signal.aborted){worker.close();throw Object.assign(Error("Session reset"),{aborted:true})}
       entry.expected=signatureOf(view.messages,span,result)
       entry.dynamic=stamp(view.state)
@@ -113,6 +114,21 @@ export function explain(before,after,oldSig,newSig){
     const groups=[...new Set(changed.map(x=>x.name))]
     diff[key]={first:start+1,groups:groups.length?groups:['structure'],oldCount:old.length,newCount:now.length,
       byteDelta:now.reduce((s,v)=>s+v.bytes,0)-old.reduce((s,v)=>s+v.bytes,0)}
+    if(key==='history'){
+      // Alignment describes matching positions only. It cannot prove why entries vanished.
+      const shift=a.length-b.length
+      const overlap=Math.min(a.length,b.length)
+      const moved=a.slice(Math.max(shift,0)),target=b.slice(Math.max(-shift,0))
+      let aligned=0,firstMismatch=null
+      const roles=new Set()
+      for(let i=0;i<overlap;i++){
+        if(same(moved[i],target[i]))aligned++
+        else{firstMismatch??=i+1;roles.add(moved[i].name);roles.add(target[i].name)}
+      }
+      Object.assign(diff[key],{shift,overlap,aligned,firstMismatch,roles:[...roles]})
+    }else if(old.length===now.length){
+      diff[key].parts=old.flatMap((x,i)=>same(x,now[i])?[]:[{group:x.name,byteDelta:now[i].bytes-x.bytes,digitsOnly:x.shape===now[i].shape}]).slice(0,8)
+    }
     if(key!=='history'&&old.length&&old.length===now.length)
       diff[key].digitsOnly=old.every((x,i)=>x.shape===now[i].shape&&x.name===now[i].name)
   }

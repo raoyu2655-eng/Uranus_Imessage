@@ -2,18 +2,20 @@
 export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info,trialDefaults=false,trialPair=false,trialSession=false}={}){
   let warm,timer,pairId,pairModel,pairEffort
   const close=()=>{clearTimeout(timer);warm?.close();warm=null}
-  async function run(messages,{model='',reasoningEffort='',signal,timeoutMs=300000,onDelta,continuePair=false}={}){
+  async function run(messages,{model='',reasoningEffort='',signal,timeoutMs=300000,onDelta,continuePair=false,rotateThread=false}={}){
     const effort=String(reasoningEffort||process.env.URANUS_CODEX_REASONING_EFFORT||'medium').trim().toLowerCase()
     if(!['low','medium','high','xhigh'].includes(effort)||model&&!/^[\w.-]{2,100}$/.test(model))throw Error('Invalid Codex settings')
     const prompt=makePrompt(messages)
     const aborted=()=>Object.assign(Error('Codex cancelled'),{aborted:true})
     if(signal?.aborted)throw aborted()
     let rpc=warm,finished=false,threadId,turnId,usage,last='',active=false
-    const reused=!!rpc&&!rpc.closed
+    const begin=Date.now()
+    let reused=!!rpc&&!rpc.closed
     if(continuePair&&(!trialPair||!pairId||!reused||model!==pairModel||effort!==pairEffort))
       throw Error('No matching trial thread')
     if(continuePair)threadId=pairId
-    if(trialPair&&!continuePair&&pairId)throw Error('Pair already started')
+    if(rotateThread&&(!trialSession||!trialPair||continuePair||!pairId||model!==pairModel||effort!==pairEffort))throw Error('Invalid rotation')
+    if(trialPair&&!continuePair&&pairId&&!rotateThread)throw Error('Pair already started')
     warm=null;clearTimeout(timer)
     let cancel,resolve,reject
     const stop=new Promise((_,r)=>{cancel=r})
@@ -51,6 +53,19 @@ export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info
       }
     }
     try{
+      const retired=rotateThread?pairId:null
+      if(rotateThread){
+        pairId=null
+        let clean=false
+        if(reused){
+          try{
+            const u=await race(rpc.call('thread/unsubscribe',{threadId:retired},2000))
+            clean=u?.status==='unsubscribed'&&!rpc.closed
+          }catch{/* only reconnect before submitting a turn */}
+        }
+        if(!clean){rpc?.close();rpc=null;reused=false}
+        if(signal?.aborted)throw aborted()
+      }
       if(!reused)rpc=await race(connect().then(x=>{if(finished)x.close();return x}))
       rpc.on('closed',lost);rpc.on('notification',event)
       if(!continuePair){
@@ -59,8 +74,9 @@ export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info
         approvalPolicy:'never',...(trialDefaults?{}:{config:{'features.shell_tool':false,'features.multi_agent':false,web_search:'disabled'}})
       }))
       threadId=started?.thread?.id
-      if(!threadId||started.thread.ephemeral!==true)throw Error('Expected fresh ephemeral thread')
+      if(!threadId||threadId===retired||started.thread.ephemeral!==true)throw Error('Expected fresh ephemeral thread')
       }
+      const setupMs=Date.now()-begin
       active=true
       const startedTurn=await race(rpc.call('turn/start',{threadId,effort,input:[{type:'text',text:prompt,text_elements:[]}]},30000))
       turnId=startedTurn?.turn?.id
@@ -70,7 +86,7 @@ export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info
       active=false
       const n=v=>Number.isSafeInteger(v)&&v>=0?v:null
       const input=n(usage?.inputTokens),cached=n(usage?.cachedInputTokens)
-      const metrics={model:model||'default',effort,reused,input,cached,output:n(usage?.outputTokens),thinking:n(usage?.reasoningOutputTokens),
+      const metrics={model:model||'default',effort,reused,...(trialSession?{setupMs,elapsedMs:Date.now()-begin}:{}),input,cached,output:n(usage?.outputTokens),thinking:n(usage?.reasoningOutputTokens),
         hit:input&&cached!=null?+(100*cached/input).toFixed(2):null}
       log('[U V2]',JSON.stringify(metrics))
       if(trialPair){
