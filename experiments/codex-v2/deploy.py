@@ -94,6 +94,43 @@ def apply(root,overlay,backup,old):
         raise
     print('Installed. Backup:',backup,flush=True)
 
+def diagnostic(root,backup,stage,undo):
+    check((backup/'active').is_file(),'No active V2 backup')
+    folder=FILES[0]
+    rel=folder+'/sessions.mjs'
+    path=backup/'manifest'
+    manifest=json.loads(path.read_text())
+    before=snapshot(root)
+    check(before==manifest['new'],'Installed source differs from V2 backup manifest')
+    previous=backup/'before-diagnostic.mjs'
+    if undo:
+        check(previous.is_file() and digest(root/rel)==manifest.get('diagnostic'),'No matching diagnostic patch')
+        src=previous
+    else:
+        check('diagnostic' not in manifest,'Diagnostic already installed')
+        check(digest(root/rel)=='b80fd9b03e5cfd00b4ec66e33cf5f7b4d7e6517ca54b6e0fbd6b62249b1c70a1','Unexpected V2 module')
+        src=stage/'sessions.mjs'
+        copy(root/rel,previous)
+    check(digest(previous)=='b80fd9b03e5cfd00b4ec66e33cf5f7b4d7e6517ca54b6e0fbd6b62249b1c70a1','Original module mismatch')
+    copy(root/folder,stage/'check')
+    copy(src,stage/'check/sessions.mjs')
+    subprocess.run(['node','--input-type=module','-e',"import './sessions.mjs'"],cwd=stage/'check',check=True)
+    manifest['new'][folder]=digest(stage/'check')
+    if undo:manifest.pop('diagnostic')
+    else:manifest['diagnostic']=digest(src)
+    tmp=backup/'manifest.tmp'
+    tmp.write_text(json.dumps(manifest))
+    check(snapshot(root)==before,'Concurrent change')
+    copy(root/rel,stage/'prior.mjs')
+    try:
+        swap(root,rel,src)
+        check(snapshot(root)==manifest['new'],'Diagnostic verification failed')
+        tmp.replace(path)
+    except BaseException:
+        swap(root,rel,stage/'prior.mjs')
+        raise
+    print('PASS diagnostic module update',flush=True)
+
 def main():
     import pwd
     check(os.getuid()==pwd.getpwnam('uranus-ai').pw_uid,'Run with deploy.sh')
@@ -103,6 +140,8 @@ def main():
     mode=sys.argv[1]
     with (base/'.u-codex-v2.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if mode in ('--diagnose','--undo-diagnose'):
+            return diagnostic(root,backup,Path.cwd(),mode=='--undo-diagnose')
         if mode=='--rollback':
             check((backup/'active').is_file(),'No active V2 backup')
             return restore(root,backup)

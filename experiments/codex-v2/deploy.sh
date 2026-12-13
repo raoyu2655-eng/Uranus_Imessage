@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mode=${1:---check}
-case "$mode" in --apply|--rollback|--check) ;; *) exit 2;; esac
+case "$mode" in --apply|--rollback|--check|--diagnose|--undo-diagnose) ;; *) exit 2;; esac
 asU=(sudo -H -u uranus-ai --)
 if [[ $mode != --check ]]; then
   unit=uranus-ai.service
@@ -26,7 +26,7 @@ if [[ $mode != --check ]]; then
     fi
     "${asU[@]}" python3 -I - "$current" "${U_HEALTH_PORT:-}" "$startup" <health.py
   }
-  if [[ $mode == --apply ]];then health || { echo 'STOP: no files replaced, U not restarted';exit 1; };fi
+  if [[ $mode == --apply || $mode == --diagnose ]];then health || { echo 'STOP: no files replaced, U not restarted';exit 1; };fi
 
 fi
 dir=$("${asU[@]}" mktemp -d /tmp/u-v2-install.XXXXXXXX)
@@ -42,7 +42,9 @@ if [[ "$mode" != --rollback ]];then
   python3 -B deploy_test.py
 fi
 if [[ "$mode" != --check ]];then
-  read -rp "$mode 会替换 U 代码、前端并重启 U，可能中断聊天。输入 yes 继续 " confirm
+  action="替换 U 代码和前端"
+  if [[ $mode == *diagnose ]];then action="仅更新 U 的会话诊断模块";fi
+  read -rp "$mode 会${action}并重启 U，可能中断聊天。输入 yes 继续 " confirm
   [[ $confirm == yes ]] || exit 0
 fi
 stage "$mode"
@@ -57,7 +59,11 @@ restart(){
   return 1
 }
 if restart;then echo "PASS $mode U healthy";exit 0;fi
-if [[ "$mode" == --apply ]];then
+if [[ "$mode" == --diagnose ]];then
+  echo 'Health check failed. Restoring previous module.'
+  stage --undo-diagnose
+  restart && echo 'Previous U restored and healthy'
+elif [[ "$mode" == --apply ]];then
   echo 'Health check failed. Restoring previous version.'
   stage --rollback
   restart && echo 'Previous U restored and healthy'

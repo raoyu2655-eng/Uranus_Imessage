@@ -25,10 +25,16 @@ export function sessions(connect,makePrompt,{limit=3,log=console.info,trialDefau
     const old=pool.get(key)
     const view=project(messages,span,source?.data)
     const patch=changes(old?.dynamic,view.state)
+    const current=signatureOf(view.messages,span)
     let reason=!old?'new-scope':!old.worker.ready()?'expired':old.signature!==signature?'settings-changed':
-      reasonFor(old.expected,signatureOf(view.messages,span))
+      reasonFor(old.expected,current)
     if(reason==='append'&&!patch)reason='dynamic-replaced'
     const reuse=reason==='append'
+    if(!reuse&&old&&['prefix-changed','suffix-changed','history-changed','dynamic-replaced'].includes(reason)){
+      const diff=explain(old.profile,profile(view.messages,span),old.expected,current)
+      log('[U diff]',JSON.stringify({diff,clock:!source?.data?.clock?'absent':view.state?.clock?'masked':'unmasked',
+        memory:!source?.data?.memory?'absent':view.state?.memory?'masked':'unmasked',dynamicReset:patch===null}))
+    }
     if(!reuse){
       old?.worker.close();pool.delete(key)
       if(pool.size>=limit){
@@ -48,10 +54,67 @@ export function sessions(connect,makePrompt,{limit=3,log=console.info,trialDefau
       if(controller.signal.aborted){worker.close();throw Object.assign(Error("Session reset"),{aborted:true})}
       entry.expected=signatureOf(view.messages,span,result)
       entry.dynamic=stamp(view.state)
+      entry.profile=profile(view.messages,span,result)
       log('[U session]',JSON.stringify({continued:reuse,reason,updates:reuse?Object.keys(patch):[],sentBytes:Buffer.byteLength(prompt)}))
       return result
     }catch(e){worker.close();pool.delete(key);throw e}
     finally{busy.delete(key)}
   }
   return {run,close}
+}
+
+// Diagnostic fingerprints only. No text, custom tag names, IDs or hashes in logs.
+const fixedTags=['消息格式与功能','定时提醒','记忆库','World_Info','Character','User','User_Choices','Phone_Call','线上聊天记录','瑞幸点单','麦当劳点单','查看手机','放歌','查岗','看屏幕','操控手机','联网搜索','引用回复','Generate_Image','send_emoji','小红书','instagram']
+const tagRE=new RegExp('</?('+fixedTags.join('|')+')>','g')
+function blocks(messages){
+  const result=[]
+  const add=(name,s,i)=>{
+    if(!s)return
+    const bytes=Buffer.byteLength(s)
+    const shape=hash(s.replace(/\d+/g,'#'))
+    result.push({name,i,bytes,shape,key:hash(s)})
+  }
+  for(const [i,m] of messages.entries()){
+    const s=m.content
+    let pos=0
+    const stack=[]
+    for(const tag of s.matchAll(tagRE)){
+      if(result.length>=512)break
+      add(stack.at(-1)??'other',s.slice(pos,tag.index),i)
+      if(tag[0].startsWith('</')){
+        if(stack.at(-1)===tag[1])stack.pop()
+      }else if(stack.length<16)stack.push(tag[1])
+      pos=tag.index+tag[0].length
+    }
+    add(result.length>=512?'other':stack.at(-1)??'other',s.slice(pos),i)
+    if(result.length>=512)break
+  }
+  return result
+}
+export function profile(messages,span,answer){
+  if(!span)return null
+  const mid=messages.slice(span.head,answer===undefined?span.end-1:span.end)
+  if(answer!==undefined)mid.push({role:'assistant',content:answer})
+  return {prefix:blocks(messages.slice(0,span.head)),suffix:blocks(messages.slice(span.end)),
+    history:mid.map(m=>({key:hash(JSON.stringify(m)),name:['assistant','user','system'].includes(m.role)?m.role:'other',bytes:Buffer.byteLength(m.content)}))}
+}
+export function explain(before,after,oldSig,newSig){
+  if(!before||!after||!oldSig||!newSig)return {}
+  const diff={}
+  for(const key of ['prefix','suffix','history']){
+    if(oldSig[key]===newSig[key])continue
+    const a=before[key],b=after[key]
+    let start=0,end=0
+    const same=(x,y)=>x.key===y.key&&x.name===y.name&&x.i===y.i
+    while(start<Math.min(a.length,b.length)&&same(a[start],b[start]))start++
+    while(start+end<Math.min(a.length,b.length)&&same(a.at(-1-end),b.at(-1-end)))end++
+    const old=a.slice(start,a.length-end),now=b.slice(start,b.length-end)
+    const changed=old.length===now.length?old.flatMap((x,i)=>same(x,now[i])?[]:[x,now[i]]):[...old,...now]
+    const groups=[...new Set(changed.map(x=>x.name))]
+    diff[key]={first:start+1,groups:groups.length?groups:['structure'],oldCount:old.length,newCount:now.length,
+      byteDelta:now.reduce((s,v)=>s+v.bytes,0)-old.reduce((s,v)=>s+v.bytes,0)}
+    if(key!=='history'&&old.length&&old.length===now.length)
+      diff[key].digitsOnly=old.every((x,i)=>x.shape===now[i].shape&&x.name===now[i].name)
+  }
+  return diff
 }

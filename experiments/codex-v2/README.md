@@ -35,3 +35,7 @@ bash trial.sh --pair 是隔离的双轮实验，不接收 U 实际聊天。使�
 安装后在本地 Codex 服务商设置中选择 V2 并保存，页面上的开关影响该服务商下符合条件的 iMessage 主会话。原版仍可切回。没有身份信息或后台任务沿用旧路径。登录、退出或保存配置会清理所有 V2 线程，可能取消进行中的 V2 请求。不支持同时在外部更换 CLI 账号。空闲约 120 秒释放。部署版保留只读沙箱并关闭 shell_tool、multi_agent 和 web_search；不保证关闭外部 MCP，请只使用你信任的账号和工具配置。默认工具实验的命中率不能代表安装版。U 既有文本标记协议、完整回复交付和回退线路保持不变。日志 [U session] 可看 continued 和 reason，[U V2] 可看单轮用量。仅身份完整、模板可识别、历史逐字匹配且动态部分满足限制的对话会增量续聊。真实长对话仍需验证。
 
 健康检查端口按 U_HEALTH_PORT、当前 systemd 实例的 U 控制台启动行、U 进程的 PORT、默认 8787 的顺序选择。请求仅发送到本机 /api/health，输出端口、来源和状态，不输出环境变量、日志内容或响应正文。确认目标为 uranus-imessage 且 ok 为 true 后才允许安装。
+
+## 已安装 V2 的变化诊断
+
+对已安装原始 V2 会话模块的服务器，用 bash deploy.sh --diagnose 单独更新 sessions.mjs 并重启。bash deploy.sh --undo-diagnose 仅撤销诊断。已有完整备份及 --rollback 保留。不会变更续聊条件。仅在相同作用域的有效线程因内容变化需要重建时，输出 [U diff]。prefix/suffix 的 first 表示首个变化的分块序号，history 的 first 是历史消息序号，不是 Token 位置。groups 是预定义的标签分类，other 为未分类，结构不一致时可能覆盖变化区间内的其他块。digitsOnly 仅表示统一数字后文本匹配，不能判定时间戳。clock 与 memory 表示渲染来源是否存在及是否被识别。日志不含正文、角色 ID、自定义标签名或指纹。上游真实缓存由 [U V2] 单独报告。
