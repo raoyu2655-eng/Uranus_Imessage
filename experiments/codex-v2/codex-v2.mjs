@@ -1,8 +1,8 @@
 // U-only experimental adapter. A busy worker is never shared.
-export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info,trialDefaults=false}={}){
-  let warm,timer
+export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info,trialDefaults=false,trialPair=false}={}){
+  let warm,timer,pairId,pairModel,pairEffort
   const close=()=>{clearTimeout(timer);warm?.close();warm=null}
-  async function run(messages,{model='',reasoningEffort='',signal,timeoutMs=300000,onDelta}={}){
+  async function run(messages,{model='',reasoningEffort='',signal,timeoutMs=300000,onDelta,continuePair=false}={}){
     const effort=String(reasoningEffort||process.env.URANUS_CODEX_REASONING_EFFORT||'medium').trim().toLowerCase()
     if(!['low','medium','high','xhigh'].includes(effort)||model&&!/^[\w.-]{2,100}$/.test(model))throw Error('Invalid Codex settings')
     const prompt=makePrompt(messages)
@@ -10,6 +10,10 @@ export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info
     if(signal?.aborted)throw aborted()
     let rpc=warm,finished=false,threadId,turnId,usage,last='',active=false
     const reused=!!rpc&&!rpc.closed
+    if(continuePair&&(!trialPair||!pairId||!reused||model!==pairModel||effort!==pairEffort))
+      throw Error('No matching trial thread')
+    if(continuePair)threadId=pairId
+    if(trialPair&&!continuePair&&pairId)throw Error('Pair already started')
     warm=null;clearTimeout(timer)
     let cancel,resolve,reject
     const stop=new Promise((_,r)=>{cancel=r})
@@ -49,12 +53,14 @@ export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info
     try{
       if(!reused)rpc=await race(connect().then(x=>{if(finished)x.close();return x}))
       rpc.on('closed',lost);rpc.on('notification',event)
+      if(!continuePair){
       const started=await race(rpc.call('thread/start',{
         ...(model&&model!=='codex-default'?{model}:{}),ephemeral:true,sandbox:'read-only',
         approvalPolicy:'never',...(trialDefaults?{}:{config:{'features.shell_tool':false,'features.multi_agent':false,web_search:'disabled'}})
       }))
       threadId=started?.thread?.id
       if(!threadId||started.thread.ephemeral!==true)throw Error('Expected fresh ephemeral thread')
+      }
       active=true
       const startedTurn=await race(rpc.call('turn/start',{threadId,effort,input:[{type:'text',text:prompt,text_elements:[]}]},30000))
       turnId=startedTurn?.turn?.id
@@ -67,6 +73,14 @@ export function createAdapter(connect,makePrompt,{idleMs=120000,log=console.info
       const metrics={model:model||'default',effort,reused,input,cached,output:n(usage?.outputTokens),thinking:n(usage?.reasoningOutputTokens),
         hit:input&&cached!=null?+(100*cached/input).toFixed(2):null}
       log('[U V2]',JSON.stringify(metrics))
+      if(trialPair){
+        if(!continuePair&&!rpc.closed){
+          pairId=threadId;pairModel=model;pairEffort=effort
+          rpc.off('notification',event);rpc.off('closed',lost)
+          warm=rpc;rpc=null;timer=setTimeout(close,idleMs);timer.unref()
+        }
+        return content
+      }
       try{
         const u=await race(rpc.call('thread/unsubscribe',{threadId},2000))
         if(u?.status==='unsubscribed'&&!warm&&!rpc.closed){
