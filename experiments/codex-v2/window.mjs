@@ -20,13 +20,42 @@ export function commitWindow(w,history,archive,recorded){
     fingerprint(archive.slice(0,-2))!==w.archive)return
   w.commit={history:fingerprint(history),archive:fingerprint(archive)}
 }
+// Verify each renderer insertion at its source, before the final array is registered.
+// Both U injectors currently preserve every existing object by reference.
+export function bindInjections(data,base,phone,final){
+  const rows=[]
+  function add(a,b){
+    if(!Array.isArray(a)||!Array.isArray(b))return false
+    if(a===b){rows.push(null);return true}
+    const i=a.findIndex(m=>m.role!=='system')
+    if(i<0||b.length!==a.length+1||b[i]?.role!=='system'||typeof b[i].content!=='string'||
+       !a.every((m,j)=>m===b[j+(j>=i?1:0)]))return false
+    rows.push(b[i])
+    return true
+  }
+  if(!add(base,phone)||!add(phone,final)){data.invalidInjection=true;return}
+  const added=rows.filter(Boolean)
+  data.injection={at:base.findIndex(m=>m.role!=='system'),count:added.length,
+    digest:fingerprint(rows),block:fingerprint(added)}
+}
 // Mask only renderer-supplied system slots. Never infer boundaries from user text.
 export function windowFrame(messages,span,data){
   const w=data?.window
-  if(!w||!span?.head||!data.fixed||data.invalid||!data.rendered||!span.last)return null
-  if(data.rendered!==fingerprint(messages.slice(span.head,span.end)))return null
+  const fail=reason=>{if(data)data.proof=reason;return null}
+  if(!w)return fail('source-history')
+  if(!span?.head||!span.last)return fail('layout')
+  if(!data.fixed||data.invalid||!data.rendered)return fail('renderer')
+  if(data.invalidInjection)return fail('injection-layout')
+  const extra=data.injection
+  const history=messages.slice(span.head,span.end)
+  if(extra?.count){
+    const at=extra.at-span.head
+    if(at<0||at+extra.count>history.length||
+       fingerprint(history.splice(at,extra.count))!==extra.block)return fail('injection-mismatch')
+  }
+  if(data.rendered!==fingerprint(history))return fail('rendered-history')
   const tail=messages.slice(span.end).map(m=>({...m}))
-  if(!tail.length||tail.some(m=>m.role!=='system'))return null
+  if(!tail.length||tail.some(m=>m.role!=='system'))return fail('tail-layout')
   const slots=[data.memory,...(data.custom??[]),data.clock].filter(x=>typeof x==='string'&&x.trim())
   // No ambiguous masking, including overlapping renderer slots.
   const ranges=tail.map(()=>[])
@@ -35,7 +64,7 @@ export function windowFrame(messages,span,data){
     for(const [i,m] of tail.entries()){
       const at=m.content.indexOf(token)
       if(at<0)continue
-      if(hit||m.content.lastIndexOf(token)!==at)return null
+      if(hit||m.content.lastIndexOf(token)!==at)return fail('ambiguous-slot')
       hit={i,at,end:at+token.length,n}
     }
     if(!hit)continue
@@ -46,7 +75,7 @@ export function windowFrame(messages,span,data){
     let pos=0
     const parts=[]
     for(const x of ranges[i].sort((a,b)=>a.at-b.at)){
-      if(x.at<pos)return null
+      if(x.at<pos)return fail('overlap-slot')
       parts.push(m.content.slice(pos,x.at),x.n);pos=x.end
     }
     parts.push(m.content.slice(pos))
@@ -54,12 +83,13 @@ export function windowFrame(messages,span,data){
   }
   const prefix=fingerprint(messages.slice(0,span.head))
   const memory=fingerprint([data.store,data.nonRecall,data.recalled])
-  return {w,prefix,fixed:data.fixed,memory,suffix:fingerprint(remainder),round:0}
+  return {w,prefix,addons:extra?.digest,added:extra?.count??0,fixed:data.fixed,memory,suffix:fingerprint(remainder),round:0}
 }
 export function planWindow(old,frame,messages,span,full){
   if(!old||!frame)return {stop:'no-proof'}
   if(old.round>=2)return {stop:'round-limit'}
   if(old.prefix!==frame.prefix)return {stop:'prefix'}
+  if(old.addons!==frame.addons)return {stop:'phone-or-tools'}
   if(old.fixed!==frame.fixed)return {stop:'preset-or-depth'}
   if(old.memory!==frame.memory)return {stop:'memory-source'}
   if(old.suffix!==frame.suffix)return {stop:'other-suffix'}

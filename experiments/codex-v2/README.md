@@ -54,3 +54,9 @@ history.shift 是两边历史条数之差，aligned 表示按末尾对齐后完�
 注意：模型依靠指令忽略已滚出窗口的历史和旧召回，它们在旧线程中仍可见，不能保证完全遗忘。需要严格隔离时不要启用。检测到手动删改、来源改变、无法验证落盘、重生成或超限时重建。仅在临时线程内有效，默认空闲 120 秒会释放。此功能不能保证缓存命中或节约订阅额度。
 
 查看 [U session] 的 continued、reason、window 和 sentBytes。window-update 表示发送最新窗口，window-reset 后的 window 显示重建原因。实际命中请看 [U V2] 的 cached 和 hit。reused 只说明复用进程。
+
+### 已安装窗口版的注入校验修复
+
+从 6d0806b 的 --window 版本运行 bash deploy.sh --window-fix。先从已校验的原始备份在临时目录构建，确认后重启一次。仅检查用 --window-fix-check，撤销本次修复用 --undo-window-fix，直接退回严格版用 --undo-window。
+
+added 是消息生成后额外插入的手机摘要和 MCP 系统消息数（0 至 2）。只在验证副本中剔除这些已核对来源的插入项，实际发送内容不变。任何一个插入项的内容变化都以 phone-or-tools 重建。首轮若出现 proof 字段，说明该轮缺少继续所需的校验信息，无需专门发第二条。检查不输出工具内容、记忆或存档。

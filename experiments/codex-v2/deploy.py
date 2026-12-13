@@ -176,33 +176,43 @@ def window_update(root,backup,stage,mode):
     check(before==manifest['new'],'Installed U differs from manifest')
     folder=FILES[0]
     names=[folder,'server/src/prompt.js','server/src/imessage.js']
-    previous=backup/'before-window'
+    upgrading=mode in ('--window-fix','--window-fix-check','--undo-window-fix')
+    key='window-fix' if upgrading else 'window'
+    previous=backup/('before-'+key)
     candidate=stage/'window'
-    undo=mode=='--undo-window'
+    undo=mode in ('--undo-window','--undo-window-fix')
     if undo:
-        check('window' in manifest,'No window patch')
+        check(key in manifest,'No matching window patch')
         for n in names:
-            check(digest(previous/n)==manifest['window'][n],'Window backup mismatch')
+            check(digest(previous/n)==manifest[key][n],'Window backup mismatch')
             copy(previous/n,candidate/n)
-        manifest.pop('window')
+        manifest.pop(key)
+        if not upgrading:manifest.pop('window-fix',None)
     else:
-        check('window' not in manifest and 'rotation' in manifest,'Expected installed --refresh version')
-        check(digest(root/folder/'sessions.mjs')=='4a8fd84bae982e8293d44a0ea6ad5e70c94e0841a24e84fd431b9eaf7122a8b6','Unknown session adapter')
-        for n in names:copy(root/n,candidate/n)
+        source=root
+        if upgrading:
+            check('window' in manifest and key not in manifest,'Expected installed first window version')
+            check(digest(root/folder/'window.mjs')=='e0e8c8fdb0f1e5f41e1fc22cd19fb5e22c36d09569032bd47665e00950580775','Unexpected window module')
+            source=backup/'before-window'
+            for n in names:check(digest(source/n)==manifest['window'][n],'Base backup mismatch')
+        else:
+            check('window' not in manifest and 'rotation' in manifest,'Expected installed --refresh version')
+        check(digest(source/folder/'sessions.mjs')=='4a8fd84bae982e8293d44a0ea6ad5e70c94e0841a24e84fd431b9eaf7122a8b6','Unknown session adapter')
+        for n in names:copy(source/n,candidate/n)
         copy(stage/'window.mjs',candidate/folder/'window.mjs')
         subprocess.run(['node',str(stage.resolve()/'window-stage.mjs'),'--stage'],cwd=candidate/'server/src',check=True)
     for n in names[1:]:
         with (candidate/n).open('rb') as f:subprocess.run(['node','--input-type=module','--check'],stdin=f,check=True)
     subprocess.run(['node','--input-type=module','-e',"import './sessions.mjs'"],cwd=candidate/folder,check=True)
     check(snapshot(root)==before,'Concurrent U update')
-    if mode=='--window-check':
+    if mode in ('--window-check','--window-fix-check'):
         print('PASS window staging only, no live changes',flush=True)
         return
     if not undo:
         for n in names:
             if not (previous/n).exists():copy(root/n,previous/n)
             check(digest(previous/n)==before[n],'Window backup mismatch')
-        manifest['window']={n:before[n] for n in names}
+        manifest[key]={n:before[n] for n in names}
     for n in names:
         copy(root/n,stage/'prior'/n)
         manifest['new'][n]=digest(candidate/n)
@@ -230,7 +240,7 @@ def main():
     mode=sys.argv[1]
     with (base/'.u-codex-v2.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if mode in ('--window','--window-check','--undo-window'):
+        if mode in ('--window','--window-check','--undo-window','--window-fix','--window-fix-check','--undo-window-fix'):
             return window_update(root,backup,Path.cwd(),mode)
         if mode in ('--refresh','--undo-refresh','--diagnose','--undo-diagnose'):
             check('window' not in json.loads((backup/'manifest').read_text()),'Use --undo-window first')

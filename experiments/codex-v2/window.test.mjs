@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {session} from './window-stage.mjs'
-import {beginWindow,commitWindow,fingerprint} from './window.mjs'
+import {bindInjections,beginWindow,commitWindow,fingerprint} from './window.mjs'
 const sys=content=>({role:'system',content})
 const user=content=>({role:'user',content})
 const reply=content=>({role:'assistant',content})
@@ -48,8 +48,14 @@ async function fixture(t){
     const custom='latest='+last.content
     const data={rendered:fingerprint(woven),fixed:'preset',store:mode==='memory'?'changed':'same',memory,custom:[custom],recalled:true}
     beginWindow(data,history,kept,disk,mode==='reroll')
-    const messages=[sys('private-book'.repeat(1000)+(mode==='book'?'edit':'')+'<Chat_History>'),...woven,
+    const base=[sys('private-book'.repeat(1000)+(mode==='book'?'edit':'')+'<Chat_History>'),...woven,
       sys('</Chat_History>'+memory+'\n'+custom+(mode==='tools'?'tool change':''))]
+    const inject=(a,s)=>{const i=a.findIndex(m=>m.role!=="system");return [...a.slice(0,i),sys(s),...a.slice(i)]}
+    const phone=inject(base,'private-phone')
+    const messages=inject(phone,mode==='mcp'?'changed':'private-mcp')
+    bindInjections(data,base,phone,messages)
+    if(mode==='wrong')messages[2]=sys('unverified')
+    if(mode==='foreign')messages[3]=user('unverified')
     register(messages,{scope:{account:'a',role:'r',chat:'c'},data})
     const result=await u.run(messages)
     history.splice(0,history.length,...kept,reply('normalized'))
@@ -64,7 +70,7 @@ test('rotating history, moved depth, normalized answer, changed recall and last 
  await turn()
  for(const n of [2,3]){
    const r=await turn()
-   assert.equal(r.reason,'window-update');assert.equal(r.trim,2);assert.ok(r.continued)
+   assert.equal(r.reason,'window-update');assert.equal(r.trim,2);assert.equal(r.added,2);assert.ok(r.continued)
    const {thread,prompt}=turns.at(-1)
    assert.equal(thread,'t1');assert.doesNotMatch(prompt,/private-book|expired|private-recall-1/)
    assert.ok(prompt.includes('private-recall-'+n)&&prompt.includes('private-message-'+n))
@@ -73,12 +79,15 @@ test('rotating history, moved depth, normalized answer, changed recall and last 
  assert.equal(turns.at(-1).thread,'t2')
  assert.doesNotMatch(JSON.stringify(logs),/private|normalized|expired|[a-f0-9]{64}/)
 })
-for(const mode of ['edited','deleted','memory','reroll','book','tools','no-save','altered']){
+for(const mode of ['wrong','foreign','mcp','edited','deleted','memory','reroll','book','tools','no-save','altered']){
  test('fresh thread on '+mode,async t=>{
    const {turn,turns}=await fixture(t)
    const first=['altered','no-save'].includes(mode)
    await turn(first?mode:'')
    const r=await turn(first?'':mode)
+   if(mode==='wrong')assert.equal(r.window,'injection-mismatch')
+   if(mode==='foreign')assert.equal(r.window,'rendered-history')
+   if(mode==='mcp')assert.equal(r.window,'phone-or-tools')
    assert.equal(r.continued,false);assert.equal(turns[1].thread,'t2')
    assert.match(turns[1].prompt,/private-book/)
  })

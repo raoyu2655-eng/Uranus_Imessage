@@ -44,13 +44,17 @@ export function delivery(s){
   if(hist<0||append<hist||append-hist>900||after<append||after-append>1200||!s.slice(append,after).includes('content: forHist'))throw Error('Unknown iMessage append path')
   s=s.slice(0,append)+'    const savedWindowU = '+s.slice(append,after).trimStart()+
     '\n    if(trialCapture)commitWindow(trialCapture.data.window,hist,savedWindowU?.messages,recorded);'+s.slice(after)
-  return "import {beginWindow,commitWindow} from './codex-session/window.mjs'\n"+s
+  const inject='const messages = mcpKit ? injectToolPrompt(withPhone, mcpKit) : withPhone;'
+  const bound=s.indexOf('trialRegisterV2(messages',start)
+  s=s.slice(0,start)+once(s.slice(start,bound),inject,inject+'\n  if(trialCapture)bindInjections(trialCapture.data,built.messages,withPhone,messages);')+s.slice(bound)
+  return "import {beginWindow,commitWindow,bindInjections} from './codex-session/window.mjs'\n"+s
 }
 export function session(s){
   s=once(s,"    const reuse=reason==='append'",`    const frame=windowFrame(messages,span,source?.data)
     let windowPlan
     if((old?.frame||source?.data?.fixed)&&old?.worker.ready()&&old.signature===signature){
       windowPlan=planWindow(old.frame,frame,messages,span,full)
+      if(windowPlan.stop==='no-proof')windowPlan.stop=source?.data?.proof??old.proof??'no-prior-frame'
       if(windowPlan.stop)reason='window-reset'
       else if(reason!=='append'||old.frame.round>0)reason='window-update'
     }
@@ -60,12 +64,13 @@ export function session(s){
   s=once(s,'const update=reuse&&','const update=reuse&&!refresh&&')
   s=once(s,'const prompt=reuse?', 'const prompt=refresh?windowPlan.prompt:reuse?')
   s=once(s,'entry.dynamic=stamp(view.state)',`entry.dynamic=stamp(view.state)
+      entry.proof=source?.data?.proof
       if(frame){
         frame.w.answer=hash(JSON.stringify(result))
         frame.round=reuse?(old.frame?.round??0)+1:0
         entry.frame=frame
       }`)
-  s=once(s,'updates:reuse?Object.keys(patch):[]',`updates:refresh?['history-and-suffix']:reuse?Object.keys(patch):[],window:windowPlan?.stop??frame?.round,trim:frame?.w.dropped,tailBytes:windowPlan?.bytes`)
+  s=once(s,'updates:reuse?Object.keys(patch):[]',`updates:refresh?['history-and-suffix']:reuse?Object.keys(patch):[],window:windowPlan?.stop??frame?.round,trim:frame?.w.dropped,tailBytes:windowPlan?.bytes,proof:entry.proof,added:frame?.added`)
   return "import {windowFrame,planWindow} from './window.mjs'\n"+s
 }
 if(process.argv[2]==='--stage'){
