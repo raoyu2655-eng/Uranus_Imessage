@@ -23,5 +23,6 @@ export {chatRaw}`)
   for(const f of ['llm.preview.mjs','trial.mjs']){
     const m=await import(pathToFileURL(join(cwd,f)))
     assert.equal(await m.chatRaw({url:'codex://local'},[]),'original')
+    assert.equal(await m.chatRaw({url:'codex://local',codexSessionV2:true},[]),'original')
   }
 })

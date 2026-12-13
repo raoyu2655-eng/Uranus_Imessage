@@ -12,7 +12,7 @@ export async function checkUpdates(chatRaw,report=console.log){
     const time=c.clock(round===1?'12:00':'13:27')
     const messages=[sys(memory+'\n\n<Chat_History>'),...history,sys('</Chat_History>\n\n<消息格式与功能>提醒当前时间 '+time+'</消息格式与功能>')]
     register(messages,{scope:scopeFromMeta({userId:'synthetic',roleId:'one',sessionId:'local'}),data:c.data})
-    const r=await chatRaw({url:'codex://v2-session',model:'gpt-6.3-astra'},messages,{params:{codexReasoningEffort:'medium'}})
+    const r=await chatRaw({url:'codex://local',codexSessionV2:true,model:'gpt-6.3-astra'},messages,{params:{codexReasoningEffort:'medium'}})
     const matched=r.content===(round===1?'OK1':time+' '+start+' '+extra)
     report({round,matched})
     if(!matched)throw Error('Mismatch')

@@ -1,3 +1,6 @@
+  if (endpoint?.url?.trim()==='codex://local' && endpoint.codexSessionV2===true && uV2Context(messages)?.scope) {
+    endpoint={...endpoint,url:'codex://v2-session'}
+  }
   if (['codex://v2','codex://v2-session'].includes(String(endpoint?.url??'').trim())){
     const runner=endpoint.url.trim()==='codex://v2-session'?sessionV2:v2
     let sent=''

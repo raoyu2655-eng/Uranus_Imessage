@@ -1,4 +1,4 @@
-import {capture,register} from './dynamic.mjs'
+import {capture,register,context} from './dynamic.mjs'
 import {chatRaw,close} from './trial.mjs'
 import {readFileSync,writeFileSync} from 'node:fs'
 import {scopeFromMeta} from './history.mjs'
@@ -7,7 +7,7 @@ const ask=i=>({role:'user',content:'SESSION_CHECK'+i})
 const reply=i=>({role:'assistant',content:'reply'+i})
 const book={role:'system',content:'Synthetic book'}
 async function step(role,messages,n){
-  const r=await chatRaw({url:'codex://v2-session',model:'gpt-6.3-astra'},messages,{trialScope:scopeFromMeta({userId:'test',roleId:role,sessionId:'same'})})
+  const r=await chatRaw({url:context(messages)?'codex://local':'codex://v2-session',codexSessionV2:true,model:'gpt-6.3-astra'},messages,{trialScope:scopeFromMeta({userId:'test',roleId:role,sessionId:'same'})})
   assert.equal(r.content,'reply'+n)
 }
 try{

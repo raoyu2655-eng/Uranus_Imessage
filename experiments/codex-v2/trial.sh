@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mode=${1:---mock}
-[[ "$mode" == --mock || "$mode" == --live || "$mode" == --compare || "$mode" == --matrix || "$mode" == --pair || "$mode" == --dynamic ]] || exit 2
+[[ "$mode" == --mock || "$mode" == --live || "$mode" == --compare || "$mode" == --matrix || "$mode" == --pair || "$mode" == --dynamic || "$mode" == --web ]] || exit 2
 if [[ "$mode" == --dynamic ]];then
   read -rp '使用默认工具配置，2 次合成时间和记忆更新测试，会消耗 Codex 额度。输入 yes 继续 ' answer
   [[ "$answer" == yes ]] || exit 0
@@ -22,7 +22,7 @@ fi
 asU=(sudo -H -u uranus-ai --)
 dir=$("${asU[@]}" mktemp -d /tmp/u-codex-v2.XXXXXXXX)
 trap '"${asU[@]}" rm -rf -- "$dir"' EXIT
-for file in dynamic-live.mjs render-stage.mjs dynamic.mjs history.mjs sessions.mjs session-check.mjs codex-v2.mjs stage.mjs hook.txt trial-run.mjs pair.mjs matrix.mjs compare.mjs fake-cli.mjs;do
+for file in provider-mode.jsx web-stage.mjs web-check.mjs dynamic-live.mjs render-stage.mjs dynamic.mjs history.mjs sessions.mjs session-check.mjs codex-v2.mjs stage.mjs hook.txt trial-run.mjs pair.mjs matrix.mjs compare.mjs fake-cli.mjs;do
   "${asU[@]}" tee "$dir/$file" < "$file" >/dev/null
 done
 "${asU[@]}" bash -s -- "$dir" "$mode" <<'SCRIPT'
@@ -33,11 +33,18 @@ cp /opt/uranus-ai/app/server/src/{codex-chat.mjs,codex-auth.mjs,llm.js} .
 node stage.mjs
 node --check llm.preview.mjs
 node --check trial.mjs
-if [[ "$2" == --mock ]];then
+if [[ "$2" == --mock || "$2" == --web ]];then
   cp /opt/uranus-ai/app/server/src/{prompt.js,imessage.js} .
   node render-stage.mjs
   node --check prompt.preview.mjs
   node --check imessage.preview.mjs
+  if [[ "$2" == --web ]];then
+    cp /opt/uranus-ai/app/server/src/config.js .
+    cp /opt/uranus-ai/app/client/src/panels/api.jsx .
+    node web-stage.mjs
+    node --check config.preview.mjs
+    node web-check.mjs /opt/uranus-ai/app/client
+  fi
   chmod 700 fake-cli.mjs
   export URANUS_CODEX_BIN="$PWD/fake-cli.mjs"
   grep -q 'process.env.URANUS_CODEX_BIN' codex-auth.mjs
@@ -54,7 +61,7 @@ case "$2" in
   --pair) node pair.mjs ;;
   --matrix) node matrix.mjs ;;
   --compare) node compare.mjs ;;
-  --mock) node trial-run.mjs "$2"; node session-check.mjs ;;
+  --mock|--web) node trial-run.mjs "$2"; node session-check.mjs ;;
   *) node trial-run.mjs "$2" ;;
 esac
 SCRIPT

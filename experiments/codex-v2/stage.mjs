@@ -10,7 +10,8 @@ const block=llm.slice(start,end)
 if(start<0||end<0||!block.includes('await runCodexChat(messages,')||!block.includes('codex://local')||block.length>2500)throw Error('Unknown U chatRaw')
 const hook=read('hook.txt')
 const patched=block.replace('opts = {}) {','opts = {}) {\n'+hook)
-const imports=`import {sessions} from './sessions.mjs'
+const imports=`import {context as uV2Context} from './dynamic.mjs'
+import {sessions} from './sessions.mjs'
 import {createAdapter} from './codex-v2.mjs'
 import {CodexRPC} from './codex-auth.mjs'
 import {makePrompt} from './prompt.mjs'
