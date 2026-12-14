@@ -5,12 +5,14 @@ function once(s,needle,replacement){
 }
 export function render(s){
   s=once(s,'function memoryParts(role, config, sent) {','function memoryParts(role, config, sent, guard) {')
-  s=once(s,'const all = readMemories(key);','const all = readMemories(key);\n    if(guard)guard.store=windowHash(all);')
+  s=once(s,'const all = readMemories(key);','const all = readMemories(key);\n    if(guard)guard.store=all.map(row=>windowHash(row));')
+  s=once(s,'      recalledText = formatMemoryLines(recalled);\n    } catch (e) {','      recalledText = formatMemoryLines(recalled);\n    } catch (e) {\n      if(guard)guard.recallFailed=true;')
   s=once(s,'function memoryBlock(entry, role, config, sent) {','function memoryBlock(entry, role, config, sent, guard) {')
   s=once(s,'await memoryParts(role, config, sent);',`await memoryParts(role, config, sent, guard);
   if(guard){
     if(guard.nonRecall)guard.invalid=true;
-    guard.nonRecall=windowHash([recentText,memoText,diaryText]);
+    guard.nonRecall={recent:recentText?recentText.split('\\n').map(line=>windowHash(line)):[],memo:windowHash(memoText),diary:windowHash(diaryText)};
+    guard.recallHash=windowHash(recalledText);
     guard.recalled=!!recalledText;
   }`)
   s=once(s,'opts.trialCapture.memory(await memoryBlock(entry, role, config, sent))','opts.trialCapture.memory(await memoryBlock(entry, role, config, sent, opts.trialCapture.data))')
@@ -56,7 +58,7 @@ export function session(s){
       windowPlan=planWindow(old.frame,frame,messages,span,full)
       if(windowPlan.stop==='no-proof')windowPlan.stop=source?.data?.proof??old.proof??'no-prior-frame'
       if(windowPlan.stop)reason='window-reset'
-      else if(reason!=='append'||old.frame.round>0)reason='window-update'
+      else if(reason!=='append'||old.frame.round>0||windowPlan.memoryChanges.length)reason='window-update'
     }
     const refresh=reason==='window-update'
     const reuse=reason==='append'||refresh`)
@@ -70,7 +72,7 @@ export function session(s){
         frame.round=reuse?(old.frame?.round??0)+1:0
         entry.frame=frame
       }`)
-  s=once(s,'updates:reuse?Object.keys(patch):[]',`updates:refresh?['history-and-suffix']:reuse?Object.keys(patch):[],window:windowPlan?.stop??frame?.round,trim:frame?.w.dropped,tailBytes:windowPlan?.bytes,proof:entry.proof,added:frame?.added`)
+  s=once(s,'updates:reuse?Object.keys(patch):[]',`updates:refresh?['history-and-suffix']:reuse?Object.keys(patch):[],window:windowPlan?.stop??frame?.round,trim:frame?.w.dropped,tailBytes:windowPlan?.bytes,proof:entry.proof,added:frame?.added,blocks:windowPlan?.blocks,memoryChanges:windowPlan?.memoryChanges`)
   return "import {windowFrame,planWindow} from './window.mjs'\n"+s
 }
 if(process.argv[2]==='--stage'){

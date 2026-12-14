@@ -44,12 +44,20 @@ async function fixture(t){
     history.push(last)
     const kept=history.slice(-5)
     const woven=[...kept.slice(0,-1),sys('depth'),last]
-    const memory='<记忆库>\n<过往回忆>private-recall-'+n+'</过往回忆>\n</记忆库>'
+    const selection=mode==='empty'?'':'private-recall-'+n
+    const memory=!selection?'':'<记忆库>\n<过往回忆>'+selection+'</过往回忆>\n</记忆库>'
     const custom='latest='+last.content
-    const data={rendered:fingerprint(woven),fixed:'preset',store:mode==='memory'?'changed':'same',memory,custom:[custom],recalled:true}
+    const data={rendered:fingerprint(woven),fixed:'preset',store:[fingerprint(mode==='memory'?'changed':'same')],memory,custom:[custom],recalled:!!selection,recallHash:fingerprint(selection),
+      nonRecall:{recent:[fingerprint('recent')],memo:fingerprint('memo'),diary:fingerprint('diary')}}
+    if(mode==='append'){data.store.push(fingerprint('new'));data.nonRecall.recent.push(fingerprint('new'))}
+    if(mode==='removed')data.store=[]
+    if(mode==='memo'||mode==='multi')data.nonRecall.memo=fingerprint('edited')
+    if(mode==='diary'||mode==='multi')data.nonRecall.diary=fingerprint('edited')
+    if(mode==='failure')data.recallFailed=true
+    if(mode==='recent')data.nonRecall.recent=[]
     beginWindow(data,history,kept,disk,mode==='reroll')
     const base=[sys('private-book'.repeat(1000)+(mode==='book'?'edit':'')+'<Chat_History>'),...woven,
-      sys('</Chat_History>'+memory+'\n'+custom+(mode==='tools'?'tool change':''))]
+      sys('</Chat_History>'+(memory?'\n\n'+memory:'')+'\n\n'+custom+(mode==='tools'?'tool change':''))]
     const inject=(a,s)=>{const i=a.findIndex(m=>m.role!=="system");return [...a.slice(0,i),sys(s),...a.slice(i)]}
     const phone=inject(base,'private-phone')
     const messages=inject(phone,mode==='mcp'?'changed':'private-mcp')
@@ -90,5 +98,26 @@ for(const mode of ['wrong','foreign','mcp','edited','deleted','memory','reroll',
    if(mode==='mcp')assert.equal(r.window,'phone-or-tools')
    assert.equal(r.continued,false);assert.equal(turns[1].thread,'t2')
    assert.match(turns[1].prompt,/private-book/)
+ })
+}
+
+for(const [mode,block] of [['memory','store-modified'],['removed','store-removed'],['memo','memo-changed'],['diary','diary-changed'],['failure','recall-error'],['recent','recent-removed'],['multi','memo-changed']]){
+ test('memory reset '+mode,async t=>{
+  const {turn}=await fixture(t)
+  await turn()
+  const s=await turn(mode)
+  assert.equal(s.continued,false);assert.equal(s.window,block)
+  if(mode==='multi')assert.deepEqual(s.blocks,['memo-changed','diary-changed'])
+ })
+}
+for(const [from,to,why] of [['','empty','recall-empty'],['empty','','recall-start'],['','append','store-append']]){
+ test('allow verified '+why,async t=>{
+   const {turn,turns,logs}=await fixture(t)
+   await turn(from)
+   const s=await turn(to)
+   assert.equal(s.continued,true);assert.ok(s.memoryChanges.includes(why))
+   assert.equal(turns[1].thread,'t1')
+   assert.equal(turns[1].prompt.includes('private-recall-2'),to!=='empty')
+   assert.doesNotMatch(JSON.stringify(logs),/private|[a-f0-9]{64}/)
  })
 }

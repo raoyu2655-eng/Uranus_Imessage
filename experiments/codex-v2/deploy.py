@@ -176,11 +176,12 @@ def window_update(root,backup,stage,mode):
     check(before==manifest['new'],'Installed U differs from manifest')
     folder=FILES[0]
     names=[folder,'server/src/prompt.js','server/src/imessage.js']
-    upgrading=mode in ('--window-fix','--window-fix-check','--undo-window-fix')
-    key='window-fix' if upgrading else 'window'
+    memory=mode in ('--memory','--memory-check','--undo-memory')
+    upgrading=memory or mode in ('--window-fix','--window-fix-check','--undo-window-fix')
+    key='memory' if memory else 'window-fix' if upgrading else 'window'
     previous=backup/('before-'+key)
     candidate=stage/'window'
-    undo=mode in ('--undo-window','--undo-window-fix')
+    undo=mode in ('--undo-window','--undo-window-fix','--undo-memory')
     if undo:
         check(key in manifest,'No matching window patch')
         for n in names:
@@ -188,11 +189,14 @@ def window_update(root,backup,stage,mode):
             copy(previous/n,candidate/n)
         manifest.pop(key)
         if not upgrading:manifest.pop('window-fix',None)
+        if not memory:manifest.pop('memory',None)
     else:
         source=root
         if upgrading:
             check('window' in manifest and key not in manifest,'Expected installed first window version')
-            check(digest(root/folder/'window.mjs')=='e0e8c8fdb0f1e5f41e1fc22cd19fb5e22c36d09569032bd47665e00950580775','Unexpected window module')
+            if memory:
+                check('window-fix' in manifest and digest(root/folder/'window.mjs')=='b7cf96eb0488e0f15261d563a2c6f172660656bddf86cceef6469866acbf8624','Expected installed 854d507 window fix')
+            else:check(digest(root/folder/'window.mjs')=='e0e8c8fdb0f1e5f41e1fc22cd19fb5e22c36d09569032bd47665e00950580775','Unexpected window module')
             source=backup/'before-window'
             for n in names:check(digest(source/n)==manifest['window'][n],'Base backup mismatch')
         else:
@@ -205,7 +209,7 @@ def window_update(root,backup,stage,mode):
         with (candidate/n).open('rb') as f:subprocess.run(['node','--input-type=module','--check'],stdin=f,check=True)
     subprocess.run(['node','--input-type=module','-e',"import './sessions.mjs'"],cwd=candidate/folder,check=True)
     check(snapshot(root)==before,'Concurrent U update')
-    if mode in ('--window-check','--window-fix-check'):
+    if mode in ('--window-check','--window-fix-check','--memory-check'):
         print('PASS window staging only, no live changes',flush=True)
         return
     if not undo:
@@ -240,7 +244,7 @@ def main():
     mode=sys.argv[1]
     with (base/'.u-codex-v2.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if mode in ('--window','--window-check','--undo-window','--window-fix','--window-fix-check','--undo-window-fix'):
+        if mode in ('--memory','--memory-check','--undo-memory','--window','--window-check','--undo-window','--window-fix','--window-fix-check','--undo-window-fix'):
             return window_update(root,backup,Path.cwd(),mode)
         if mode in ('--refresh','--undo-refresh','--diagnose','--undo-diagnose'):
             check('window' not in json.loads((backup/'manifest').read_text()),'Use --undo-window first')

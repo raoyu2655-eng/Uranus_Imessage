@@ -56,10 +56,26 @@ export function windowFrame(messages,span,data){
   if(data.rendered!==fingerprint(history))return fail('rendered-history')
   const tail=messages.slice(span.end).map(m=>({...m}))
   if(!tail.length||tail.some(m=>m.role!=='system'))return fail('tail-layout')
-  const slots=[data.memory,...(data.custom??[]),data.clock].filter(x=>typeof x==='string'&&x.trim())
+  // mergeAdjacent omits empty system entries and joins populated ones with two newlines.
+  // Remove only the exact captured block and its own separator on the comparison copy.
+  let memorySlot=data.memory
+  if(typeof memorySlot==='string'&&memorySlot.startsWith('<记忆库>\n')&&memorySlot.endsWith('\n</记忆库>')){
+    const matches=tail.filter(m=>m.content.includes(memorySlot))
+    if(matches.length>1)return fail('ambiguous-memory')
+    if(matches.length){
+      const m=matches[0],at=m.content.indexOf(memorySlot),end=at+memorySlot.length
+      if(m.content.lastIndexOf(memorySlot)!==at)return fail('ambiguous-memory')
+      if(at>=2&&m.content.slice(at-2,at)==='\n\n'&&(end===m.content.length||m.content.slice(end,end+2)==='\n\n')){
+        m.content=m.content.slice(0,at-2)+m.content.slice(end)
+        memorySlot=null
+      }
+    }
+  }
+  const slots=[memorySlot,...(data.custom??[]),data.clock]
   // No ambiguous masking, including overlapping renderer slots.
   const ranges=tail.map(()=>[])
   for(const [n,token] of slots.entries()){
+    if(typeof token!=='string'||!token.trim())continue
     let hit
     for(const [i,m] of tail.entries()){
       const at=m.content.indexOf(token)
@@ -82,23 +98,45 @@ export function windowFrame(messages,span,data){
     remainder.push({...m,content:parts})
   }
   const prefix=fingerprint(messages.slice(0,span.head))
-  const memory=fingerprint([data.store,data.nonRecall,data.recalled])
+  const memory={store:data.store,recent:data.nonRecall?.recent,memo:data.nonRecall?.memo,
+    diary:data.nonRecall?.diary,recalled:data.recalled,recallHash:data.recallHash,failed:data.recallFailed}
   return {w,prefix,addons:extra?.digest,added:extra?.count??0,fixed:data.fixed,memory,suffix:fingerprint(remainder),round:0}
 }
 export function planWindow(old,frame,messages,span,full){
   if(!old||!frame)return {stop:'no-proof'}
-  if(old.round>=2)return {stop:'round-limit'}
-  if(old.prefix!==frame.prefix)return {stop:'prefix'}
-  if(old.addons!==frame.addons)return {stop:'phone-or-tools'}
-  if(old.fixed!==frame.fixed)return {stop:'preset-or-depth'}
-  if(old.memory!==frame.memory)return {stop:'memory-source'}
-  if(old.suffix!==frame.suffix)return {stop:'other-suffix'}
-  if(!old.w.commit)return {stop:'unconfirmed-save'}
-  if(old.w.commit.archive!==frame.w.archive||old.w.commit.history!==frame.w.before)
-    return {stop:'archive-or-edit'}
-  if(frame.w.dropped>2)return {stop:'large-trim'}
+  const blocks=[],memoryChanges=[]
+  if(old.round>=2)blocks.push('round-limit')
+  if(old.prefix!==frame.prefix)blocks.push('prefix')
+  if(old.addons!==frame.addons)blocks.push('phone-or-tools')
+  if(old.fixed!==frame.fixed)blocks.push('preset-or-depth')
+  const a=old.memory,b=frame.memory
+  function compareList(before,after){
+    if(before===after)return 'same'
+    if(!Array.isArray(before)||!Array.isArray(after))return 'source'
+    if(before.length>after.length)return 'removed'
+    if(!before.every((hash,i)=>hash===after[i]))return 'modified'
+    return before.length===after.length?'same':'appended'
+  }
+  const store=compareList(a.store,b.store)
+  const recent=compareList(a.recent,b.recent)
+  if(store==='appended')memoryChanges.push('store-append')
+  else if(store!=='same')blocks.push('store-'+store)
+  if(recent==='appended'&&store==='appended')memoryChanges.push('recent-append')
+  else if(recent!=='same')blocks.push('recent-'+recent)
+  if(a.memo!==b.memo)blocks.push('memo-changed')
+  if(a.diary!==b.diary)blocks.push('diary-changed')
+  if(a.failed||b.failed)blocks.push('recall-error')
+  if(a.recalled!==b.recalled||a.recallHash!==b.recallHash){
+    if(!Array.isArray(a.store)||!Array.isArray(b.store)||!a.recallHash||!b.recallHash)blocks.push('recall-unverified')
+    else memoryChanges.push(a.recalled===b.recalled?'recall-selection':b.recalled?'recall-start':'recall-empty')
+  }
+  if(old.suffix!==frame.suffix)blocks.push('other-suffix')
+  if(!old.w.commit)blocks.push('unconfirmed-save')
+  else if(old.w.commit.archive!==frame.w.archive||old.w.commit.history!==frame.w.before)
+    blocks.push('archive-or-edit')
+  if(frame.w.dropped>2)blocks.push('large-trim')
   const prompt='U conversation refresh. Keep the original instructions and all entries through the opening <Chat_History> marker. Replace everything after that marker, including previous dialogue, earlier assistant replies and the old memory selection, with this current JSON message array. Ignore superseded entries and do not repeat past actions. Use only the latest history and recalled memories. Reply once to the last user in this array in the original format. JSON data follows:\n'+JSON.stringify(messages.slice(span.head))
   const bytes=Buffer.byteLength(prompt)
-  if(bytes>65536||bytes>=Buffer.byteLength(full))return {stop:'tail-size',bytes}
-  return {prompt,bytes}
+  if(bytes>65536||bytes>=Buffer.byteLength(full))blocks.push('tail-size')
+  return blocks.length?{stop:blocks[0],blocks,bytes,memoryChanges}:{prompt,bytes,memoryChanges}
 }
