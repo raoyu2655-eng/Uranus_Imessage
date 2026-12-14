@@ -49,9 +49,16 @@ export function windowFrame(messages,span,data){
   const extra=data.injection
   const history=messages.slice(span.head,span.end)
   if(extra?.count){
-    const at=extra.at-span.head
-    if(at<0||at+extra.count>history.length||
-       fingerprint(history.splice(at,extra.count))!==extra.block)return fail('injection-mismatch')
+    // The first non-system message may be a preset example before Chat_History.
+    // Verify the entire insertion at its recorded absolute position first.
+    const start=extra.at,end=start+extra.count
+    const prefixOnly=end<=span.head-1
+    const inside=start>=span.head&&end<=span.end
+    if(start<0||(!prefixOnly&&!inside)||fingerprint(messages.slice(start,end))!==extra.block)
+      return fail('injection-mismatch')
+    // Prefix inserts remain part of the prefix hash. Only remove in-history
+    // inserts from this comparison copy; never change the actual messages.
+    if(inside)history.splice(start-span.head,extra.count)
   }
   if(data.rendered!==fingerprint(history))return fail('rendered-history')
   const tail=messages.slice(span.end).map(m=>({...m}))
