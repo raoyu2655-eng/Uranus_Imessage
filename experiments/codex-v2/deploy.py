@@ -172,11 +172,23 @@ def window_update(root,backup,stage,mode):
     check((backup/'active').is_file(),'No active V2 backup')
     path=backup/'manifest'
     manifest=json.loads(path.read_text())
-    before=snapshot(root)
+    notes=mode in ('--notes','--notes-check','--undo-notes')
+    writer='server/src/memory.js'
+    if not notes:check('notes' not in manifest,'Use --undo-notes first')
+    def tracked():
+        state=snapshot(root)
+        if notes:
+            p=root/writer
+            check(p.is_file() and p.resolve()==p,'Unexpected memory module')
+            state[writer]=digest(p)
+        return state
+    if notes and 'notes' not in manifest:
+        manifest['new'][writer]=tracked()[writer]
+    before=tracked()
     check(before==manifest['new'],'Installed U differs from manifest')
     folder=FILES[0]
     names=[folder,'server/src/prompt.js','server/src/imessage.js']
-    recent=mode in ('--recent','--recent-check','--undo-recent')
+    recent=notes or mode in ('--recent','--recent-check','--undo-recent')
     if not recent:check('recent' not in manifest,'Use --undo-recent first')
     menu=recent or mode in ('--menu','--menu-check','--undo-menu')
     if not menu:check('menu' not in manifest,'Use --undo-menu first')
@@ -190,7 +202,7 @@ def window_update(root,backup,stage,mode):
     if not placement:check('placement' not in manifest,'Use --undo-placement first')
     errors=mode in ('--errors','--errors-check','--undo-errors')
     if menu:
-        names=[folder,'server/src/prompt.js']
+        names=[folder,'server/src/prompt.js']+([writer] if notes else [])
     elif placement:
         names=[folder]
     elif errors:
@@ -199,10 +211,10 @@ def window_update(root,backup,stage,mode):
         check('errors' not in manifest,'Use --undo-errors first')
     memory=mode in ('--memory','--memory-check','--undo-memory')
     upgrading=memory or mode in ('--window-fix','--window-fix-check','--undo-window-fix')
-    key='recent' if recent else 'menu' if menu else 'delta' if delta else 'budget' if budget else 'continuity' if continuity else 'placement' if placement else 'errors' if errors else 'memory' if memory else 'window-fix' if upgrading else 'window'
-    previous=backup/('before-'+key+('-from-budget' if delta and 'budget' in manifest else ''))
+    key='notes' if notes else 'recent' if recent else 'menu' if menu else 'delta' if delta else 'budget' if budget else 'continuity' if continuity else 'placement' if placement else 'errors' if errors else 'memory' if memory else 'window-fix' if upgrading else 'window'
+    previous=backup/('before-'+key+('-from-recent' if notes and 'recent' in manifest else '')+('-from-budget' if delta and 'budget' in manifest else ''))
     candidate=stage/'window'
-    undo=mode in ('--undo-recent','--undo-menu','--undo-delta','--undo-budget','--undo-continuity','--undo-placement','--undo-errors','--undo-window','--undo-window-fix','--undo-memory')
+    undo=mode in ('--undo-notes','--undo-recent','--undo-menu','--undo-delta','--undo-budget','--undo-continuity','--undo-placement','--undo-errors','--undo-window','--undo-window-fix','--undo-memory')
     if undo:
         check(key in manifest,'No matching window patch')
         for n in names:
@@ -212,11 +224,15 @@ def window_update(root,backup,stage,mode):
         if not placement and not errors and not upgrading:manifest.pop('window-fix',None)
         if not placement and not errors and not memory:manifest.pop('memory',None)
     elif recent:
-        check('menu' in manifest and 'recent' not in manifest,'Expected installed menu patch')
+        check('menu' in manifest and (notes or 'recent' not in manifest) and 'notes' not in manifest,'Expected installed menu patch')
         for n in names:copy(root/n,candidate/n)
-        copy(stage/'recent.mjs',candidate/folder/'recent.mjs')
-        subprocess.run(['node',str(stage.resolve()/'recent-stage.mjs'),'--recent-stage',str(root.resolve()/'server/src/memory.js')],cwd=candidate/'server/src',check=True,timeout=20)
-        for smoke in ['recent-smoke.mjs','menu-smoke.mjs','delta-smoke.mjs']:
+        if 'recent' not in manifest:
+            copy(stage/'recent.mjs',candidate/folder/'recent.mjs')
+            subprocess.run(['node',str(stage.resolve()/'recent-stage.mjs'),'--recent-stage',str(root.resolve()/'server/src/memory.js')],cwd=candidate/'server/src',check=True,timeout=20)
+        if notes:
+            copy(stage/'notes.mjs',candidate/folder/'notes.mjs')
+            subprocess.run(['node',str(stage.resolve()/'notes-stage.mjs'),'--notes-stage',str(root.resolve()/'server/src/memorystore.js')],cwd=candidate/'server/src',check=True,timeout=20)
+        for smoke in (['notes-smoke.mjs'] if notes else [])+['recent-smoke.mjs','menu-smoke.mjs','delta-smoke.mjs']:
             copy(stage/smoke,candidate/folder/smoke)
             subprocess.run(['node',smoke],cwd=candidate/folder,check=True,timeout=20)
             (candidate/folder/smoke).unlink()
@@ -301,8 +317,8 @@ def window_update(root,backup,stage,mode):
     for n in names[1:]:
         with (candidate/n).open('rb') as f:subprocess.run(['node','--input-type=module','--check'],stdin=f,check=True)
     subprocess.run(['node','--input-type=module','-e',"import './sessions.mjs'"],cwd=candidate/folder,check=True)
-    check(snapshot(root)==before,'Concurrent U update')
-    if mode in ('--window-check','--window-fix-check','--memory-check','--errors-check','--placement-check','--continuity-check','--budget-check','--delta-check','--menu-check','--recent-check'):
+    check(tracked()==before,'Concurrent U update')
+    if mode in ('--window-check','--window-fix-check','--memory-check','--errors-check','--placement-check','--continuity-check','--budget-check','--delta-check','--menu-check','--recent-check','--notes-check'):
         print('PASS window staging only, no live changes',flush=True)
         return
     if not undo:
@@ -314,14 +330,16 @@ def window_update(root,backup,stage,mode):
         copy(root/n,stage/'prior'/n)
         manifest['new'][n]=digest(candidate/n)
     tmp=backup/'manifest.tmp'
-    tmp.write_text(json.dumps(manifest))
-    check(snapshot(root)==before,'Concurrent change')
+    saved={**manifest,'new':dict(manifest['new'])}
+    if notes and undo:saved['new'].pop(writer)
+    tmp.write_text(json.dumps(saved))
+    check(tracked()==before,'Concurrent change')
     done=[]
     try:
         for n in names:
             swap(root,n,candidate/n)
             done.append(n)
-        check(snapshot(root)==manifest['new'],'Window verification failed')
+        check(tracked()==manifest['new'],'Window verification failed')
         tmp.replace(path)
     except BaseException:
         for n in reversed(done):swap(root,n,stage/'prior'/n)
@@ -337,7 +355,7 @@ def main():
     mode=sys.argv[1]
     with (base/'.u-codex-v2.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if mode in ('--recent','--recent-check','--undo-recent','--menu','--menu-check','--undo-menu','--delta','--delta-check','--undo-delta','--budget','--budget-check','--undo-budget','--continuity','--continuity-check','--undo-continuity','--placement','--placement-check','--undo-placement','--errors','--errors-check','--undo-errors','--memory','--memory-check','--undo-memory','--window','--window-check','--undo-window','--window-fix','--window-fix-check','--undo-window-fix'):
+        if mode in ('--notes','--notes-check','--undo-notes','--recent','--recent-check','--undo-recent','--menu','--menu-check','--undo-menu','--delta','--delta-check','--undo-delta','--budget','--budget-check','--undo-budget','--continuity','--continuity-check','--undo-continuity','--placement','--placement-check','--undo-placement','--errors','--errors-check','--undo-errors','--memory','--memory-check','--undo-memory','--window','--window-check','--undo-window','--window-fix','--window-fix-check','--undo-window-fix'):
             return window_update(root,backup,Path.cwd(),mode)
         if mode in ('--refresh','--undo-refresh','--diagnose','--undo-diagnose'):
             check('window' not in json.loads((backup/'manifest').read_text()),'Use --undo-window first')
@@ -347,6 +365,8 @@ def main():
             return diagnostic(root,backup,Path.cwd(),mode=='--undo-diagnose')
         if mode=='--rollback':
             check((backup/'active').is_file(),'No active V2 backup')
+            if 'notes' in json.loads((backup/'manifest').read_text()):
+                window_update(root,backup,Path.cwd(),'--undo-notes')
             return restore(root,backup)
         check(mode in ('--check','--apply'),'Unknown mode')
         old=snapshot(root)
