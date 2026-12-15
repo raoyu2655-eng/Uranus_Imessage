@@ -108,3 +108,9 @@ U session 中 updates 为 delta 时，tailBytes 为原窗口更新大小，sentB
 已安装 delta 时可运行 `bash deploy.sh --menu-check` 只预检，`bash deploy.sh --menu` 备份、安装并重启，`bash deploy.sh --undo-menu` 恢复到本次更新前。只更新 Codex V2 模块和 prompt.js 的渲染记录，不改下单执行逻辑。
 
 仅接受由渲染器记录、在历史前的消息格式与功能中唯一匹配的麦当劳点单块。完整与简短提示变化时带上最新完整块，旧菜单可能仍在临时线程中。识别到待确认订单提示、已完成提示、重复标签或其他前缀发生变化时不放宽原校验。存档、记忆和容量检查仍生效。U session 的 menu 记录切换类型和更新字节数，不记录菜单或订单正文。预检输出仅为模拟请求的传输大小。
+
+### 近期记忆滚动过期
+
+已安装 menu 后，运行 `bash deploy.sh --recent-check` 只预检，`bash deploy.sh --recent` 预检、确认、备份并重启 U。运行 `bash deploy.sh --undo-recent` 撤销本次更新。
+
+只有原始记忆列表逐条一致、近期筛选天数相同、时间向前且新列表恰好等于过滤掉越过时间边界的旧条目时，才允许 recent-removed 改为 recent-expired。保留其他阻断条件。校验用的时间戳和哈希不写日志。仅当近期记忆标签唯一且其外内容完全匹配时单独替换这一段，否则发送最新记忆块或后置内容。临时线程中的旧文字仍可能被模型看到。没有更改记忆库或原始检索逻辑。
