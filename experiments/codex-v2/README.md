@@ -80,3 +80,9 @@ added 是消息生成后额外插入的手机摘要和 MCP 系统消息数（0 �
 已安装旧记忆更新的实例运行 bash deploy.sh --placement。可保留 --errors。只检查用 --placement-check，撤销本次更改用 --undo-placement。预检在临时副本中测试真实安装的模块，不发送模型请求。
 
 工具说明和手机摘要的插入位置由 U 的第一条非 system 消息决定。先在完整数组里核对位置与内容。位于历史标签前的注入仍参与前缀校验，位于历史内的注入只在校验副本中剔除。跨标签、移位、内容异常仍拒绝沿用线程。不会更改实际提示词或重排消息。
+
+### 已安装 placement 的存档与尾部更新
+
+先用 `bash deploy.sh --continuity-check` 离线预检，`bash deploy.sh --continuity` 安装并重启 U，`bash deploy.sh --undo-continuity` 还原本次模块。安装前需要已有 placement。安装后旧轮次和旧召回仍可能留在同一临时线程中，最多沿用两轮。没有更改存档写入、聊天裁剪或模型上下文上限。
+
+仅预测 appendTurn 的旧回复标签清理和 2000 条上限裁剪，严格验证结果及下轮读取的原始存档。save 表示上轮的校验结果，exact、clean、trim、trim-clean 为已验证，no-hook 代表未收到保存回调，其余为失败分项。大于 64 KiB 的刷新最多 128 KiB 且不超过完整请求的三分之一。historyBytes 和 suffixBytes 分别计算历史和尾部 JSON 大小，另有更新指令开销。实际命中量看 U V2 的 cached。
