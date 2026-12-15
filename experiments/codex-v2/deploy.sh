@@ -2,9 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mode=${1:---check}
-case "$mode" in --apply|--rollback|--check|--diagnose|--undo-diagnose|--refresh|--undo-refresh|--window|--window-check|--undo-window|--window-fix|--window-fix-check|--undo-window-fix|--memory|--memory-check|--undo-memory|--errors|--errors-check|--undo-errors|--placement|--placement-check|--undo-placement|--continuity|--continuity-check|--undo-continuity) ;; *) exit 2;; esac
+case "$mode" in --apply|--rollback|--check|--diagnose|--undo-diagnose|--refresh|--undo-refresh|--window|--window-check|--undo-window|--window-fix|--window-fix-check|--undo-window-fix|--memory|--memory-check|--undo-memory|--errors|--errors-check|--undo-errors|--placement|--placement-check|--undo-placement|--continuity|--continuity-check|--undo-continuity|--budget|--budget-check|--undo-budget) ;; *) exit 2;; esac
 asU=(sudo -H -u uranus-ai --)
-if [[ $mode != --check && $mode != --window-check && $mode != --window-fix-check && $mode != --memory-check && $mode != --errors-check && $mode != --placement-check && $mode != --continuity-check ]]; then
+if [[ $mode != --check && $mode != --window-check && $mode != --window-fix-check && $mode != --memory-check && $mode != --errors-check && $mode != --placement-check && $mode != --continuity-check && $mode != --budget-check ]]; then
   unit=uranus-ai.service
   [[ $(sudo systemctl show "$unit" -p User --value) == uranus-ai ]] || { echo 'Unexpected service user; no changes'; exit 1; }
   if sudo systemctl is-active --quiet "$unit";then
@@ -26,7 +26,7 @@ if [[ $mode != --check && $mode != --window-check && $mode != --window-fix-check
     fi
     "${asU[@]}" python3 -I - "$current" "${U_HEALTH_PORT:-}" "$startup" <health.py
   }
-  if [[ $mode == --apply || $mode == --diagnose || $mode == --refresh || $mode == --window || $mode == --window-fix || $mode == --memory || $mode == --errors || $mode == --placement || $mode == --continuity ]];then health || { echo 'STOP: no files replaced, U not restarted';exit 1; };fi
+  if [[ $mode == --apply || $mode == --diagnose || $mode == --refresh || $mode == --window || $mode == --window-fix || $mode == --memory || $mode == --errors || $mode == --placement || $mode == --continuity || $mode == --budget ]];then health || { echo 'STOP: no files replaced, U not restarted';exit 1; };fi
 
 fi
 dir=$("${asU[@]}" mktemp -d /tmp/u-v2-install.XXXXXXXX)
@@ -41,11 +41,11 @@ if [[ "$mode" != --rollback ]];then
   node --test *.test.mjs | tail -n 8
   python3 -B deploy_test.py
 fi
-if [[ "$mode" != --check && $mode != --window-check && $mode != --window-fix-check && $mode != --memory-check && $mode != --errors-check && $mode != --placement-check && $mode != --continuity-check ]];then
+if [[ "$mode" != --check && $mode != --window-check && $mode != --window-fix-check && $mode != --memory-check && $mode != --errors-check && $mode != --placement-check && $mode != --continuity-check && $mode != --budget-check ]];then
   action="替换 U 代码和前端"
   if [[ $mode == *diagnose ]];then action="仅更新 U 的会话诊断模块";fi
   if [[ $mode == *refresh ]];then action="仅更新 U 的 Codex 会话和适配模块";fi
-  if [[ $mode == --window || $mode == --window-fix || $mode == --memory || $mode == --errors || $mode == --placement || $mode == --continuity ]];then
+  if [[ $mode == --window || $mode == --window-fix || $mode == --memory || $mode == --errors || $mode == --placement || $mode == --continuity || $mode == --budget ]];then
     stage "${mode}-check"
     "${asU[@]}" rm -rf -- "$dir/window"
     action="启用临时线程窗口更新（最多续用两轮，自动裁剪的旧消息和旧召回仍可能被模型看到）"
@@ -53,6 +53,8 @@ if [[ "$mode" != --check && $mode != --window-check && $mode != --window-fix-che
     if [[ $mode == --errors ]];then action="仅增加 V2 脱敏错误分类";fi
     if [[ $mode == --placement ]];then action="更新 V2 注入位置校验";fi
     if [[ $mode == --continuity ]];then action="更新存档校验与尾部上限，旧窗口内容仍可能在临时线程中可见";fi
+    if [[ $mode == --budget ]];then action="启用 60 分钟空闲保留和动态续用，临时线程可能保留更多旧消息和旧召回";fi
+  elif [[ $mode == --undo-budget ]];then action="恢复 2 分钟空闲和两轮续用上限"
   elif [[ $mode == --undo-continuity ]];then action="撤销存档校验与尾部上限更新"
   elif [[ $mode == --undo-placement ]];then action="撤销注入位置校验更新"
   elif [[ $mode == --undo-errors ]];then action="撤销 V2 错误分类"
@@ -63,7 +65,7 @@ if [[ "$mode" != --check && $mode != --window-check && $mode != --window-fix-che
   [[ $confirm == yes ]] || exit 0
 fi
 stage "$mode"
-if [[ "$mode" == --check || "$mode" == --window-check || "$mode" == --window-fix-check || "$mode" == --memory-check || "$mode" == --errors-check || "$mode" == --placement-check || $mode == --continuity-check ]];then echo 'CHECK ONLY: U unchanged'; exit 0;fi
+if [[ "$mode" == --check || "$mode" == --window-check || "$mode" == --window-fix-check || "$mode" == --memory-check || "$mode" == --errors-check || "$mode" == --placement-check || $mode == --continuity-check || $mode == --budget-check ]];then echo 'CHECK ONLY: U unchanged'; exit 0;fi
 restart(){
   sudo systemctl restart "$unit" || return 1
   for i in {1..30};do
@@ -74,7 +76,7 @@ restart(){
   return 1
 }
 if restart;then echo "PASS $mode U healthy";exit 0;fi
-if [[ "$mode" == --diagnose || "$mode" == --refresh || "$mode" == --window || "$mode" == --window-fix || "$mode" == --memory || "$mode" == --errors || "$mode" == --placement || $mode == --continuity ]];then
+if [[ "$mode" == --diagnose || "$mode" == --refresh || "$mode" == --window || "$mode" == --window-fix || "$mode" == --memory || "$mode" == --errors || "$mode" == --placement || $mode == --continuity || $mode == --budget ]];then
   echo 'Health check failed. Restoring previous module.'
   stage "--undo-${mode#--}"
   restart && echo 'Previous U restored and healthy'

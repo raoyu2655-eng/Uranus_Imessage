@@ -86,3 +86,11 @@ added 是消息生成后额外插入的手机摘要和 MCP 系统消息数（0 �
 先用 `bash deploy.sh --continuity-check` 离线预检，`bash deploy.sh --continuity` 安装并重启 U，`bash deploy.sh --undo-continuity` 还原本次模块。安装前需要已有 placement。安装后旧轮次和旧召回仍可能留在同一临时线程中，最多沿用两轮。没有更改存档写入、聊天裁剪或模型上下文上限。
 
 仅预测 appendTurn 的旧回复标签清理和 2000 条上限裁剪，严格验证结果及下轮读取的原始存档。save 表示上轮的校验结果，exact、clean、trim、trim-clean 为已验证，no-hook 代表未收到保存回调，其余为失败分项。大于 64 KiB 的刷新最多 128 KiB 且不超过完整请求的三分之一。historyBytes 和 suffixBytes 分别计算历史和尾部 JSON 大小，另有更新指令开销。实际命中量看 U V2 的 cached。
+
+### 已安装 continuity 的 60 分钟空闲保留与动态续用
+
+在本目录运行 `bash deploy.sh --budget-check` 只预检，`bash deploy.sh --budget` 预检、确认、安装并重启 U。撤销本次补丁用 `bash deploy.sh --undo-budget`。适用于已安装 continuity 的 U，保留原有身份、归档和前后缀校验。预检只用本地模拟 RPC。
+
+成功回复后空闲计时重置，60 分钟后释放本地工作进程。断线、登出、配置变更或池淘汰仍会提前结束会话。不发送保活请求，不保证上游缓存寿命。临时线程可能更久保留自动裁剪前的对话和旧召回。
+
+U V2 中 modelContextWindow 取自当前轮事件。U session 的 gapMs 为上轮成功到本轮决策的间隔。expiredBy 区分 idle-timeout 和 disconnected。budget.mode 为 dynamic 时用上轮 last 输入加输出估计已占用量，按本线程大增量观测到的最高 token/字节比（最低 0.4）乘 1.25，额外留 2048 及至少 16384 或容量 5% 的空间。剩余估计不足时 context-budget 重建，观察到压缩时也重建。估算可能有误，不能保证不超限。缺失必要字段时 fallback 最多续两轮。若上游未返回命中量，日志保持空值。
