@@ -176,7 +176,9 @@ def window_update(root,backup,stage,mode):
     check(before==manifest['new'],'Installed U differs from manifest')
     folder=FILES[0]
     names=[folder,'server/src/prompt.js','server/src/imessage.js']
-    budget=mode in ('--budget','--budget-check','--undo-budget')
+    delta=mode in ('--delta','--delta-check','--undo-delta')
+    if not delta:check('delta' not in manifest,'Use --undo-delta first')
+    budget=delta or mode in ('--budget','--budget-check','--undo-budget')
     if not budget:check('budget' not in manifest,'Use --undo-budget first')
     continuity=budget or mode in ('--continuity','--continuity-check','--undo-continuity')
     if not continuity:check('continuity' not in manifest,'Use --undo-continuity first')
@@ -191,10 +193,10 @@ def window_update(root,backup,stage,mode):
         check('errors' not in manifest,'Use --undo-errors first')
     memory=mode in ('--memory','--memory-check','--undo-memory')
     upgrading=memory or mode in ('--window-fix','--window-fix-check','--undo-window-fix')
-    key='budget' if budget else 'continuity' if continuity else 'placement' if placement else 'errors' if errors else 'memory' if memory else 'window-fix' if upgrading else 'window'
-    previous=backup/('before-'+key)
+    key='delta' if delta else 'budget' if budget else 'continuity' if continuity else 'placement' if placement else 'errors' if errors else 'memory' if memory else 'window-fix' if upgrading else 'window'
+    previous=backup/('before-'+key+('-from-budget' if delta and 'budget' in manifest else ''))
     candidate=stage/'window'
-    undo=mode in ('--undo-budget','--undo-continuity','--undo-placement','--undo-errors','--undo-window','--undo-window-fix','--undo-memory')
+    undo=mode in ('--undo-delta','--undo-budget','--undo-continuity','--undo-placement','--undo-errors','--undo-window','--undo-window-fix','--undo-memory')
     if undo:
         check(key in manifest,'No matching window patch')
         for n in names:
@@ -204,13 +206,20 @@ def window_update(root,backup,stage,mode):
         if not placement and not errors and not upgrading:manifest.pop('window-fix',None)
         if not placement and not errors and not memory:manifest.pop('memory',None)
     elif budget:
-        check('continuity' in manifest and 'budget' not in manifest,'Expected installed continuity patch')
+        check('continuity' in manifest and (delta or 'budget' not in manifest),'Expected installed continuity patch')
         copy(root/folder,candidate/folder)
-        copy(stage/'budget.mjs',candidate/folder/'budget.mjs')
-        subprocess.run(['node',str(stage.resolve()/'budget-stage.mjs'),'--budget-stage'],cwd=candidate/folder,check=True,timeout=20)
-        copy(stage/'budget-smoke.mjs',candidate/folder/'budget-smoke.mjs')
-        subprocess.run(['node','budget-smoke.mjs'],cwd=candidate/folder,check=True,timeout=20)
-        (candidate/folder/'budget-smoke.mjs').unlink()
+        if 'budget' not in manifest:
+            copy(stage/'budget.mjs',candidate/folder/'budget.mjs')
+            subprocess.run(['node',str(stage.resolve()/'budget-stage.mjs'),'--budget-stage'],cwd=candidate/folder,check=True,timeout=20)
+            copy(stage/'budget-smoke.mjs',candidate/folder/'budget-smoke.mjs')
+            subprocess.run(['node','budget-smoke.mjs'],cwd=candidate/folder,check=True,timeout=20)
+            (candidate/folder/'budget-smoke.mjs').unlink()
+        if delta:
+            copy(stage/'delta.mjs',candidate/folder/'delta.mjs')
+            subprocess.run(['node',str(stage.resolve()/'delta-stage.mjs'),'--delta-stage'],cwd=candidate/folder,check=True,timeout=20)
+            copy(stage/'delta-smoke.mjs',candidate/folder/'delta-smoke.mjs')
+            subprocess.run(['node','delta-smoke.mjs'],cwd=candidate/folder,check=True,timeout=20)
+            (candidate/folder/'delta-smoke.mjs').unlink()
         if 'errors' in manifest:
             copy(stage/'errors-smoke.mjs',candidate/'server/src/errors-smoke.mjs')
             subprocess.run(['node','errors-smoke.mjs'],cwd=candidate/'server/src',check=True,timeout=20)
@@ -263,7 +272,7 @@ def window_update(root,backup,stage,mode):
         with (candidate/n).open('rb') as f:subprocess.run(['node','--input-type=module','--check'],stdin=f,check=True)
     subprocess.run(['node','--input-type=module','-e',"import './sessions.mjs'"],cwd=candidate/folder,check=True)
     check(snapshot(root)==before,'Concurrent U update')
-    if mode in ('--window-check','--window-fix-check','--memory-check','--errors-check','--placement-check','--continuity-check','--budget-check'):
+    if mode in ('--window-check','--window-fix-check','--memory-check','--errors-check','--placement-check','--continuity-check','--budget-check','--delta-check'):
         print('PASS window staging only, no live changes',flush=True)
         return
     if not undo:
@@ -298,7 +307,7 @@ def main():
     mode=sys.argv[1]
     with (base/'.u-codex-v2.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if mode in ('--budget','--budget-check','--undo-budget','--continuity','--continuity-check','--undo-continuity','--placement','--placement-check','--undo-placement','--errors','--errors-check','--undo-errors','--memory','--memory-check','--undo-memory','--window','--window-check','--undo-window','--window-fix','--window-fix-check','--undo-window-fix'):
+        if mode in ('--delta','--delta-check','--undo-delta','--budget','--budget-check','--undo-budget','--continuity','--continuity-check','--undo-continuity','--placement','--placement-check','--undo-placement','--errors','--errors-check','--undo-errors','--memory','--memory-check','--undo-memory','--window','--window-check','--undo-window','--window-fix','--window-fix-check','--undo-window-fix'):
             return window_update(root,backup,Path.cwd(),mode)
         if mode in ('--refresh','--undo-refresh','--diagnose','--undo-diagnose'):
             check('window' not in json.loads((backup/'manifest').read_text()),'Use --undo-window first')
